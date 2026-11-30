@@ -327,4 +327,64 @@ class TechHrIntegrationTest {
         assertEquals(1, sla.getOverdueTasks());
         assertEquals(100.0, sla.getOnTimeCompletionRate());
     }
+
+    @Test
+    void testTechHrHandoffEndpoints_ExcludeSalesAndFinanceTasksFromListSlaAndUpdates() {
+        Department salesDept = Department.builder().id(5L).tenPhong("Kinh doanh").build();
+        Department financeDept = Department.builder().id(3L).tenPhong("Tài chính - Kế toán").build();
+        when(departmentRepository.findAll()).thenReturn(List.of(hrDept, techDept, financeDept, salesDept));
+
+        CrossDeptHandoffTask hrTask1 = CrossDeptHandoffTask.builder()
+                .id(101L).taskType(CrossDeptTaskType.CONTRACT_ADDENDUM_REQUIRED)
+                .sourceDepartmentId(2L).targetDepartmentId(1L)
+                .title("Lập Phụ lục HĐ").status(CrossDeptTaskStatus.COMPLETED)
+                .priority(CrossDeptTaskPriority.HIGH).dueDate(LocalDate.now().plusDays(2))
+                .completedAt(LocalDateTime.now()).build();
+        CrossDeptHandoffTask hrTask2 = CrossDeptHandoffTask.builder()
+                .id(102L).taskType(CrossDeptTaskType.TECH_PREBOARDING_SETUP)
+                .sourceDepartmentId(1L).targetDepartmentId(2L)
+                .title("Onboarding Kỹ thuật").status(CrossDeptTaskStatus.OPEN)
+                .priority(CrossDeptTaskPriority.NORMAL).dueDate(LocalDate.now().plusDays(3)).build();
+        CrossDeptHandoffTask salesTask = CrossDeptHandoffTask.builder()
+                .id(103L).taskType(CrossDeptTaskType.SALES_SPRINT_ACCEPTANCE)
+                .sourceDepartmentId(2L).targetDepartmentId(5L)
+                .title("Nghiệm thu Sprint 1").status(CrossDeptTaskStatus.OPEN)
+                .priority(CrossDeptTaskPriority.HIGH).dueDate(LocalDate.now().plusDays(5)).build();
+        CrossDeptHandoffTask financeTask = CrossDeptHandoffTask.builder()
+                .id(104L).taskType(CrossDeptTaskType.FINANCE_CERT_REIMBURSEMENT)
+                .sourceDepartmentId(2L).targetDepartmentId(3L)
+                .title("Hoàn ứng chứng chỉ AWS").status(CrossDeptTaskStatus.COMPLETED)
+                .priority(CrossDeptTaskPriority.NORMAL).dueDate(LocalDate.now().minusDays(2))
+                .completedAt(LocalDateTime.now()).build();
+
+        List<CrossDeptHandoffTask> mixedTasks = List.of(salesTask, financeTask, hrTask1, hrTask2);
+        when(handoffTaskRepository.findAllByOrderByCreatedAtDesc()).thenReturn(mixedTasks);
+        when(handoffTaskRepository.findByTargetDepartmentIdOrSourceDepartmentIdOrderByCreatedAtDesc(2L, 2L))
+                .thenReturn(mixedTasks);
+        when(handoffTaskRepository.findById(103L)).thenReturn(Optional.of(salesTask));
+
+        // 1. CEO xem danh sách Giám sát SLA Công nghệ <-> Nhân sự: chỉ hiện đúng 2 task Tech-HR
+        List<CrossDeptHandoffTaskResponse> ceoList = handoffService.getTasksForActor(1L, "ALL", "ALL");
+        assertEquals(2, ceoList.size());
+        assertTrue(ceoList.stream().allMatch(t ->
+                t.getTaskType().equals("CONTRACT_ADDENDUM_REQUIRED") || t.getTaskType().equals("TECH_PREBOARDING_SETUP")));
+
+        // 2. Trưởng phòng/GĐ Công nghệ xem Trung tâm Phối hợp HR: không bị lẫn Kinh doanh & Tài chính
+        List<CrossDeptHandoffTaskResponse> techList = handoffService.getTasksForActor(20L, "ALL", "ALL");
+        assertEquals(2, techList.size());
+        assertTrue(techList.stream().noneMatch(t -> t.getTaskType().startsWith("SALES_") || t.getTaskType().startsWith("FINANCE_")));
+
+        // 3. Thống kê SLA chỉ tính trên 2 task Tech-HR (không tính task Finance hoàn thành trễ hay task Sales đang mở)
+        CrossDeptSlaSummaryResponse sla = handoffService.getSlaSummary();
+        assertEquals(2, sla.getTotalTasks());
+        assertEquals(1, sla.getOpenTasks());
+        assertEquals(1, sla.getCompletedTasks());
+        assertEquals(1, sla.getTechToHrCount());
+        assertEquals(1, sla.getHrToTechCount());
+        assertEquals(100.0, sla.getOnTimeCompletionRate());
+
+        // 4. Chặn xử lý nhầm task Kinh doanh / Tài chính qua API Công nghệ <-> Nhân sự
+        assertThrows(AppException.class, () ->
+                handoffService.updateTaskStatus(103L, new CompleteHandoffTaskRequest("COMPLETED", "Đóng nhầm"), 20L));
+    }
 }

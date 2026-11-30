@@ -139,10 +139,25 @@ public class CrossDeptHandoffService {
         return saved;
     }
 
+    private boolean isTechHrTask(CrossDeptHandoffTask task, Long techDeptId, Long hrDeptId) {
+        if (task == null) return false;
+        if (task.getTaskType() != null) {
+            return task.getTaskType().isTechHrTask();
+        }
+        Long src = task.getSourceDepartmentId();
+        Long tgt = task.getTargetDepartmentId();
+        boolean techToHr = techDeptId != null && techDeptId.equals(src) && hrDeptId != null && hrDeptId.equals(tgt);
+        boolean hrToTech = hrDeptId != null && hrDeptId.equals(src) && techDeptId != null && techDeptId.equals(tgt);
+        return techToHr || hrToTech;
+    }
+
     @Transactional(readOnly = true)
     public List<CrossDeptHandoffTaskResponse> getTasksForActor(Long actorId, String direction, String statusFilter) {
         User actor = userRepository.findById(actorId)
                 .orElseThrow(() -> AppException.notFound("Không tìm thấy người dùng ID: " + actorId));
+
+        Long techDeptId = findTechDepartmentId();
+        Long hrDeptId = findHrDepartmentId();
 
         List<CrossDeptHandoffTask> tasks;
         if (actor.getRole() == Role.CEO || actor.getRole() == Role.ADMIN) {
@@ -158,6 +173,11 @@ public class CrossDeptHandoffService {
                         actor.getDepartmentId(), actor.getDepartmentId());
             }
         }
+
+        // Chỉ trả về các tác vụ thuộc luồng Công nghệ <-> Nhân sự (loại bỏ tác vụ Tài chính / Kinh doanh)
+        tasks = tasks.stream()
+                .filter(t -> isTechHrTask(t, techDeptId, hrDeptId))
+                .collect(Collectors.toList());
 
         if (statusFilter != null && !statusFilter.isBlank() && !"ALL".equalsIgnoreCase(statusFilter)) {
             tasks = tasks.stream()
@@ -182,6 +202,10 @@ public class CrossDeptHandoffService {
 
         CrossDeptHandoffTask task = taskRepository.findById(taskId)
                 .orElseThrow(() -> AppException.notFound("Không tìm thấy tác vụ liên phòng ID: " + taskId));
+
+        if (task.getTaskType() != null && !task.getTaskType().isTechHrTask()) {
+            throw AppException.forbidden("Tác vụ này thuộc phân hệ liên kết khác (Kinh doanh / Tài chính), không xử lý tại Trung tâm Công nghệ ↔ Nhân sự!");
+        }
 
         boolean belongsToTargetOrSource = actor.getRole() == Role.ADMIN
                 || (actor.getDepartmentId() != null && (actor.getDepartmentId().equals(task.getTargetDepartmentId())
@@ -215,10 +239,12 @@ public class CrossDeptHandoffService {
 
     @Transactional(readOnly = true)
     public CrossDeptSlaSummaryResponse getSlaSummary() {
-        List<CrossDeptHandoffTask> all = taskRepository.findAllByOrderByCreatedAtDesc();
         LocalDate today = LocalDate.now();
         Long hrDeptId = findHrDepartmentId();
         Long techDeptId = findTechDepartmentId();
+        List<CrossDeptHandoffTask> all = taskRepository.findAllByOrderByCreatedAtDesc().stream()
+                .filter(t -> isTechHrTask(t, techDeptId, hrDeptId))
+                .collect(Collectors.toList());
 
         long open = 0, inProgress = 0, completed = 0, overdue = 0;
         long techToHr = 0, hrToTech = 0;
