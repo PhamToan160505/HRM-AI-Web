@@ -137,6 +137,7 @@ public class TechWorklogService {
         TechWorklog worklog = TechWorklog.builder()
                 .project(project)
                 .milestone(milestone)
+                .taskId(req.getTaskId())
                 .userId(currentUserId)
                 .workDate(req.getWorkDate())
                 .hoursSpent(hoursBd)
@@ -1118,6 +1119,7 @@ public class TechWorklogService {
                     .projectType(w.getProject() != null ? w.getProject().getProjectType() : null)
                     .milestoneId(w.getMilestone() != null ? w.getMilestone().getId() : null)
                     .milestoneTitle(w.getMilestone() != null ? w.getMilestone().getTitle() : null)
+                    .taskId(w.getTaskId())
                     .userId(w.getUserId())
                     .userName(owner != null ? owner.getHoTen() : "N/A")
                     .userMaNhanVien(owner != null ? owner.getMaNhanVien() : null)
@@ -1437,9 +1439,48 @@ public class TechWorklogService {
         return Math.round(value * 100.0) / 100.0;
     }
 
+    private static final java.util.regex.Pattern VALID_URL_DOMAIN_PATTERN =
+            java.util.regex.Pattern.compile("^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern VALID_IPV4_PATTERN =
+            java.util.regex.Pattern.compile("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$");
+
     private String normalizeUrl(String url) {
         if (url == null || url.trim().isEmpty()) return null;
-        return url.trim();
+        String clean = url.trim();
+        String lower = clean.toLowerCase(java.util.Locale.ROOT);
+        if (clean.length() > 500
+                || clean.chars().anyMatch(Character::isWhitespace)
+                || !(lower.startsWith("http://") || lower.startsWith("https://"))) {
+            throw AppException.badRequest("Link Git Pull Request / Jira Task phải là đường link hợp lệ bắt đầu bằng http:// hoặc https:// (VD: https://github.com/..., https://figma.com/...), hoặc để trống.");
+        }
+        try {
+            java.net.URI uri = java.net.URI.create(clean);
+            String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(java.util.Locale.ROOT) : "";
+            String host = uri.getHost() != null ? uri.getHost().toLowerCase(java.util.Locale.ROOT) : "";
+            if (!("http".equals(scheme) || "https".equals(scheme)) || host.isBlank()) {
+                throw new IllegalArgumentException("invalid host");
+            }
+            boolean validHost = "localhost".equals(host) || VALID_URL_DOMAIN_PATTERN.matcher(host).matches();
+            if (!validHost) {
+                java.util.regex.Matcher m = VALID_IPV4_PATTERN.matcher(host);
+                if (m.matches()) {
+                    validHost = true;
+                    for (int i = 1; i <= 4; i++) {
+                        int oct = Integer.parseInt(m.group(i));
+                        if (oct < 0 || oct > 255) {
+                            validHost = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!validHost) {
+                throw new IllegalArgumentException("invalid domain");
+            }
+            return clean;
+        } catch (IllegalArgumentException ex) {
+            throw AppException.badRequest("Link Git Pull Request / Jira Task không đúng định dạng đường link hợp lệ (cần có http:// hoặc https:// và tên miền hợp lệ, VD: https://github.com/...).");
+        }
     }
 }
 

@@ -30,5 +30,11 @@ public interface TechProjectRepository extends JpaRepository<TechProject, Long> 
 
     @Query("SELECT DISTINCT p FROM TechProject p JOIN p.members m WHERE m.userId = :userId AND m.isActive = true ORDER BY p.createdAt DESC")
     List<TechProject> findProjectsByMemberUserId(@Param("userId") Long userId);
+
+    Optional<TechProject> findBySalesContractId(Long salesContractId);
+
+    boolean existsBySalesContractId(Long salesContractId);
+
+    List<TechProject> findBySalesContractIdIsNotNullOrderByCreatedAtDesc();
 }
 

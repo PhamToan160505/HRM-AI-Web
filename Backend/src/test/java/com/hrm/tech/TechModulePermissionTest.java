@@ -1,18 +1,25 @@
 package com.hrm.tech;
 
+import com.hrm.common.entity.Department;
 import com.hrm.common.entity.Role;
 import com.hrm.common.entity.User;
 import com.hrm.common.repository.DepartmentRepository;
 import com.hrm.common.repository.UserRepository;
 import com.hrm.exception.AppException;
 import com.hrm.notification.service.NotificationService;
+import com.hrm.security.CustomUserDetails;
 import com.hrm.tech.controller.TechMilestoneController;
+import com.hrm.tech.controller.TechMilestoneDodController;
 import com.hrm.tech.controller.TechProjectController;
+import com.hrm.tech.controller.TechProjectEnvironmentController;
 import com.hrm.tech.controller.TechSkillController;
 import com.hrm.tech.controller.TechWorklogController;
+import com.hrm.tech.security.TechAccess;
 import com.hrm.tech.dto.UserSkillResponse;
 import com.hrm.tech.entity.ProficiencyLevel;
+import com.hrm.tech.entity.ProjectRole;
 import com.hrm.tech.entity.SkillCategory;
+import com.hrm.tech.entity.TechProjectMember;
 import com.hrm.tech.entity.TechSkill;
 import com.hrm.tech.entity.UserTechSkill;
 import com.hrm.tech.repository.TechSkillRepository;
@@ -128,6 +135,88 @@ class TechModulePermissionTest {
         assertHasCeo(TechWorklogController.class, "approveWorklog", false);
         assertHasCeo(TechWorklogController.class, "rejectWorklog", false);
         assertHasCeo(TechWorklogController.class, "batchApproveWorklogs", false);
+    }
+
+    @Test
+    void techAccessBlocksSalesAndOtherDepartmentsFromTechApis() {
+        Department techDept = Department.builder().id(10L).tenPhong("Công nghệ").build();
+        Department salesDept = Department.builder().id(20L).tenPhong("Kinh doanh").build();
+        Department financeDept = Department.builder().id(30L).tenPhong("Tài chính - Kế toán").build();
+        when(departmentRepository.findById(10L)).thenReturn(Optional.of(techDept));
+        when(departmentRepository.findById(20L)).thenReturn(Optional.of(salesDept));
+        when(departmentRepository.findById(30L)).thenReturn(Optional.of(financeDept));
+
+        TechAccess techAccess = new TechAccess(departmentRepository, memberRepository);
+
+        CustomUserDetails salesManager = new CustomUserDetails(
+                User.builder().id(100L).email("sales.mgr@test").passwordHash("x").hoTen("TP KD")
+                        .role(Role.TRUONG_PHONG).departmentId(20L).active(true).build());
+        CustomUserDetails financeDirector = new CustomUserDetails(
+                User.builder().id(101L).email("fin.dir@test").passwordHash("x").hoTen("GD TC")
+                        .role(Role.GIAM_DOC_PHONG_BAN).departmentId(30L).active(true).build());
+        CustomUserDetails techManager = new CustomUserDetails(
+                User.builder().id(102L).email("tech.mgr@test").passwordHash("x").hoTen("TP CN")
+                        .role(Role.TRUONG_PHONG).departmentId(10L).active(true).build());
+        CustomUserDetails techDirector = new CustomUserDetails(
+                User.builder().id(103L).email("tech.dir@test").passwordHash("x").hoTen("GD CN")
+                        .role(Role.GIAM_DOC_PHONG_BAN).departmentId(10L).active(true).build());
+        CustomUserDetails techDev = new CustomUserDetails(
+                User.builder().id(104L).email("tech.dev@test").passwordHash("x").hoTen("Dev CN")
+                        .role(Role.NHAN_VIEN).departmentId(10L).active(true).build());
+        CustomUserDetails ceo = new CustomUserDetails(
+                User.builder().id(105L).email("ceo@test").passwordHash("x").hoTen("CEO")
+                        .role(Role.CEO).departmentId(10L).active(true).build());
+
+        when(memberRepository.findByProjectIdAndUserIdAndIsActiveTrue(4L, 104L))
+                .thenReturn(Optional.of(TechProjectMember.builder().userId(104L).projectRole(ProjectRole.TECH_LEAD).isActive(true).build()));
+        when(memberRepository.findByProjectIdAndUserIdAndIsActiveTrue(99L, 104L))
+                .thenReturn(Optional.of(TechProjectMember.builder().userId(104L).projectRole(ProjectRole.BACKEND_DEV).isActive(true).build()));
+
+        assertFalse(techAccess.isTechMember(salesManager));
+        assertFalse(techAccess.isTechManager(salesManager));
+        assertFalse(techAccess.canManageProjectAgile(4L, salesManager));
+        assertFalse(techAccess.isTechMember(financeDirector));
+        assertFalse(techAccess.isTechManager(financeDirector));
+        assertFalse(techAccess.isTechManager(ceo));
+
+        assertTrue(techAccess.isTechMember(techManager));
+        assertTrue(techAccess.isTechManager(techManager));
+        assertTrue(techAccess.canManageProjectAgile(4L, techManager));
+        assertFalse(techAccess.isTechDirector(techManager));
+
+        assertTrue(techAccess.isTechMember(techDirector));
+        assertTrue(techAccess.isTechManager(techDirector));
+        assertTrue(techAccess.isTechDirector(techDirector));
+
+        assertTrue(techAccess.isTechMember(techDev));
+        assertFalse(techAccess.isTechManager(techDev));
+        assertTrue(techAccess.isProjectTechLead(4L, techDev));
+        assertTrue(techAccess.canManageProjectAgile(4L, techDev));
+        assertFalse(techAccess.isProjectTechLead(99L, techDev));
+        assertFalse(techAccess.canManageProjectAgile(99L, techDev));
+
+        assertRequiresTechAccess(TechProjectController.class, "getProjectById");
+        assertRequiresTechAccess(TechProjectController.class, "updateProject");
+        assertRequiresTechAccess(TechProjectController.class, "deleteProject");
+        assertRequiresTechAccess(TechProjectController.class, "addMember");
+        assertRequiresTechAccess(TechMilestoneController.class, "createMilestone");
+        assertRequiresTechAccess(TechMilestoneDodController.class, "createDodItem");
+        assertRequiresTechAccess(TechProjectEnvironmentController.class, "createEnvironment");
+    }
+
+    private void assertRequiresTechAccess(Class<?> clazz, String methodName) {
+        Method target = null;
+        for (Method m : clazz.getDeclaredMethods()) {
+            if (m.getName().equals(methodName)) {
+                target = m;
+                break;
+            }
+        }
+        assertNotNull(target, "Method not found: " + methodName);
+        PreAuthorize pre = target.getAnnotation(PreAuthorize.class);
+        assertNotNull(pre, "@PreAuthorize missing on " + methodName);
+        assertTrue(pre.value().contains("@techAccess."),
+                "Expected @techAccess department guard on " + clazz.getSimpleName() + "." + methodName + ": " + pre.value());
     }
 
     private void assertHasCeo(Class<?> clazz, String methodName, boolean expectedAllowed) {

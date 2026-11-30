@@ -187,12 +187,17 @@ public class SalesCommercialService {
 
     public List<Map<String,Object>> handovers(long actorId) {
         var actor = access.actor(actorId);
-        if (!actor.sales() && !Set.of("ACCOUNTING","TECHNICAL").contains(actor.departmentKind())) {
-            throw AppException.forbidden("Bạn không có quyền xem bàn giao");
+        if (!actor.sales() && !"ACCOUNTING".equals(actor.departmentKind()) && !actor.technicalReviewer()) {
+            throw AppException.forbidden("Chỉ Phòng Kinh doanh, Phòng Tài chính - Kế toán hoặc Quản lý Phòng Công nghệ (Trưởng phòng trở lên) mới có quyền xem bàn giao");
         }
-        return jdbc.queryForList("""
+        boolean canViewCommercial = actor.ceo()
+                || actor.sales()
+                || "ACCOUNTING".equals(actor.departmentKind())
+                || ("TECHNICAL".equals(actor.departmentKind()) && actor.role() == com.hrm.common.entity.Role.GIAM_DOC_PHONG_BAN);
+        List<Map<String,Object>> rows = jdbc.queryForList("""
                 SELECT h.*, k.contract_number, k.signed_date, k.end_date, k.scope, k.milestones, k.payment_terms,
-                       k.file_url, k.signer, q.total_amount, c.name customer_name, c.email customer_email,
+                       k.file_url, k.signer, q.total_amount, o.title opportunity_title, o.requirements opportunity_requirements,
+                       c.name customer_name, c.email customer_email,
                        c.phone customer_phone, d.ten_phong recipient_name, u.ho_ten sender_name
                 FROM sales_handovers h JOIN sales_contracts k ON k.id=h.contract_id
                 JOIN sales_quotations q ON q.id=k.quotation_id JOIN sales_opportunities o ON o.id=q.opportunity_id
@@ -202,6 +207,15 @@ public class SalesCommercialService {
                       OR (?=FALSE AND h.recipient_department_id=?)
                 ORDER BY h.id DESC
                 """,actor.ceo(),actor.sales(),actor.departmentId(),actor.manager(),actor.id(),actor.sales(),actor.departmentId());
+        for (Map<String,Object> row : rows) {
+            row.put("commercial_info_visible", canViewCommercial);
+            if (!canViewCommercial) {
+                // Bảo mật thương mại B-10: ẩn giá trị tiền hợp đồng & link bản ký gốc đối với Trưởng phòng / Kỹ sư Công nghệ
+                row.put("total_amount", null);
+                row.put("file_url", null);
+            }
+        }
+        return rows;
     }
 
     @Transactional
@@ -221,9 +235,10 @@ public class SalesCommercialService {
                     command.note(),id);
             notifyDepartment(number(handover,"recipient_department_id"),"Phiếu bàn giao gửi lại",command.note());
         } else {
-            if (!Objects.equals(actor.departmentId(),number(handover,"recipient_department_id"))
-                    || !Set.of("ACCOUNTING","TECHNICAL").contains(actor.departmentKind())) {
-                throw AppException.forbidden("Chỉ phòng nhận được phản hồi bàn giao");
+            boolean allowedRecipient = Objects.equals(actor.departmentId(),number(handover,"recipient_department_id"))
+                    && ("ACCOUNTING".equals(actor.departmentKind()) || actor.technicalReviewer());
+            if (!allowedRecipient) {
+                throw AppException.forbidden("Chỉ Kế toán hoặc Quản lý Phòng Công nghệ (Trưởng phòng trở lên) của phòng nhận mới được phản hồi bàn giao");
             }
             if (!"PENDING".equals(text(handover,"status"))) throw AppException.conflict("Phiếu đã được phản hồi");
             if (!Set.of("ACCEPT","RETURN").contains(command.action())) throw AppException.badRequest("Chọn tiếp nhận hoặc trả về");
@@ -238,7 +253,12 @@ public class SalesCommercialService {
     }
 
     private void notifyDepartment(long departmentId,String title,String body) {
-        jdbc.queryForList("SELECT id FROM users WHERE department_id=? AND active=b'1'",Long.class,departmentId)
+        String deptKind = jdbc.queryForList("SELECT ten_phong FROM departments WHERE id=?", String.class, departmentId)
+                .stream().findFirst().map(SalesAccess::kind).orElse("OTHER");
+        String sql = "TECHNICAL".equals(deptKind)
+                ? "SELECT id FROM users WHERE department_id=? AND active=b'1' AND role IN ('TRUONG_PHONG','GIAM_DOC_PHONG_BAN')"
+                : "SELECT id FROM users WHERE department_id=? AND active=b'1'";
+        jdbc.queryForList(sql, Long.class, departmentId)
                 .forEach(id -> notifications.createNotification(id,"SALES_HANDOVER",title,body,"binh_thuong","/sales"));
     }
 

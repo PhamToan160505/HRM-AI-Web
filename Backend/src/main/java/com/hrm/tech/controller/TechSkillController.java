@@ -29,14 +29,14 @@ public class TechSkillController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<TechSkillResponse>> createSkill(
             @Valid @RequestBody CreateTechSkillRequest req) {
         return ResponseEntity.ok(ApiResponse.ok(techSkillService.createSkill(req), "Thêm kỹ năng vào danh mục thành công"));
     }
 
     @GetMapping("/matrix")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<List<TechProfileResponse>>> getSkillsMatrix(
             @AuthenticationPrincipal CustomUserDetails userDetails) {
         Long deptId = (userDetails.getRole() == Role.CEO || userDetails.getRole() == Role.ADMIN)
@@ -82,7 +82,7 @@ public class TechSkillController {
     }
 
     @PutMapping("/{id}/verify")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<UserSkillResponse>> verifySkill(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long id) {
@@ -91,7 +91,7 @@ public class TechSkillController {
     }
 
     @PostMapping("/match")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<List<SkillMatchCandidateResponse>>> matchSkills(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @RequestBody SkillMatchRequest req) {
@@ -127,7 +127,7 @@ public class TechSkillController {
     }
 
     @GetMapping("/certificates/expiring")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or (hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG') and @techAccess.isTechManager(principal))")
     public ResponseEntity<ApiResponse<List<ExpiringCertificateResponse>>> getExpiringCertificates(
             @AuthenticationPrincipal CustomUserDetails userDetails) {
         Long deptId = (userDetails.getRole() == Role.CEO || userDetails.getRole() == Role.ADMIN)
@@ -137,7 +137,7 @@ public class TechSkillController {
     }
 
     @PostMapping("/certificates/{certId}/remind")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or (hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG') and @techAccess.isTechManager(principal))")
     public ResponseEntity<ApiResponse<Void>> remindCertificateRenewal(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long certId) {

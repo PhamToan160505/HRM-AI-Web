@@ -34,5 +34,7 @@ public class CreateMilestoneRequest {
 
     @Size(max = 500, message = "Liên kết nghiệm thu tối đa 500 ký tự")
     private String deliverableUrl;
+
+    private Long sprintId;
 }
 

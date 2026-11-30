@@ -30,6 +30,11 @@ public class TechProjectResponse {
     private String figmaUrl;
     private String description;
     private BigDecimal budgetAmount;
+    private Long salesContractId;
+    private Long salesHandoverId;
+    private String clientName;
+    private BigDecimal contractValue;
+    private BigDecimal estimatedEffortDays;
     private Long createdBy;
     private String createdByName;
     private LocalDateTime createdAt;

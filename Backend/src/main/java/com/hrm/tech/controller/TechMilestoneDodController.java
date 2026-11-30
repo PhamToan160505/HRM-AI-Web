@@ -5,6 +5,7 @@ import com.hrm.security.CustomUserDetails;
 import com.hrm.tech.dto.*;
 import com.hrm.tech.entity.TechProjectDocumentType;
 import com.hrm.tech.service.TechMilestoneDodService;
+import com.hrm.techsales.service.TechSalesIntegrationService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
@@ -22,42 +23,48 @@ import java.util.List;
 public class TechMilestoneDodController {
 
     private final TechMilestoneDodService dodService;
+    private final TechSalesIntegrationService techSalesIntegrationService;
 
     // --- DoD Items ---
 
     @GetMapping("/milestones/{milestoneId}/dod")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<List<TechDodItemResponse>>> getDodItems(
             @PathVariable Long projectId,
             @PathVariable Long milestoneId) {
+        dodService.verifyMilestoneBelongsToProject(projectId, milestoneId);
         return ResponseEntity.ok(ApiResponse.ok(dodService.getDodItems(milestoneId)));
     }
 
     @PostMapping("/milestones/{milestoneId}/dod")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.canManageProjectAgile(#projectId, principal)")
     public ResponseEntity<ApiResponse<TechDodItemResponse>> createDodItem(
             @PathVariable Long projectId,
             @PathVariable Long milestoneId,
             @Valid @RequestBody CreateTechDodItemRequest request,
             @AuthenticationPrincipal CustomUserDetails userDetails) {
+        dodService.verifyMilestoneBelongsToProject(projectId, milestoneId);
         TechDodItemResponse created = dodService.createDodItem(milestoneId, request, userDetails.getUserId());
+        techSalesIntegrationService.syncProgressAfterDodChange(projectId, milestoneId);
         return ResponseEntity.ok(ApiResponse.ok(created, "Thêm tiêu chí DoD thành công"));
     }
 
     @PutMapping("/milestones/{milestoneId}/dod/{itemId}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.canManageProjectAgile(#projectId, principal)")
     public ResponseEntity<ApiResponse<TechDodItemResponse>> updateDodItem(
             @PathVariable Long projectId,
             @PathVariable Long milestoneId,
             @PathVariable Long itemId,
             @RequestBody UpdateTechDodItemRequest request,
             @AuthenticationPrincipal CustomUserDetails userDetails) {
+        dodService.verifyDodItemBelongsToMilestone(projectId, milestoneId, itemId);
         TechDodItemResponse updated = dodService.updateDodItem(itemId, request, userDetails.getUserId());
+        techSalesIntegrationService.syncProgressAfterDodChange(projectId, milestoneId);
         return ResponseEntity.ok(ApiResponse.ok(updated, "Cập nhật tiêu chí DoD thành công"));
     }
 
     @PatchMapping("/milestones/{milestoneId}/dod/{itemId}/toggle")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<TechDodItemResponse>> toggleDodItem(
             @PathVariable Long projectId,
             @PathVariable Long milestoneId,
@@ -65,31 +72,35 @@ public class TechMilestoneDodController {
             @RequestParam(required = false) Boolean completed,
             @RequestParam(required = false) String notes,
             @AuthenticationPrincipal CustomUserDetails userDetails) {
+        dodService.verifyDodItemBelongsToMilestone(projectId, milestoneId, itemId);
         TechDodItemResponse toggled = dodService.toggleDodItem(itemId, completed, notes, userDetails.getUserId());
+        techSalesIntegrationService.syncProgressAfterDodChange(projectId, milestoneId);
         return ResponseEntity.ok(ApiResponse.ok(toggled, "Cập nhật trạng thái nghiệm thu tiêu chí"));
     }
 
     @DeleteMapping("/milestones/{milestoneId}/dod/{itemId}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.canManageProjectAgile(#projectId, principal)")
     public ResponseEntity<ApiResponse<Void>> deleteDodItem(
             @PathVariable Long projectId,
             @PathVariable Long milestoneId,
             @PathVariable Long itemId) {
+        dodService.verifyDodItemBelongsToMilestone(projectId, milestoneId, itemId);
         dodService.deleteDodItem(itemId);
+        techSalesIntegrationService.syncProgressAfterDodChange(projectId, milestoneId);
         return ResponseEntity.ok(ApiResponse.ok(null, "Đã xóa tiêu chí DoD"));
     }
 
     // --- Architecture Documents ---
 
     @GetMapping("/documents")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<List<TechProjectDocumentResponse>>> getDocuments(
             @PathVariable Long projectId) {
         return ResponseEntity.ok(ApiResponse.ok(dodService.getProjectDocuments(projectId)));
     }
 
     @PostMapping("/documents")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<TechProjectDocumentResponse>> createDocument(
             @PathVariable Long projectId,
             @Valid @RequestBody CreateTechProjectDocumentRequest request,
@@ -99,7 +110,7 @@ public class TechMilestoneDodController {
     }
 
     @PostMapping(value = "/documents/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<TechProjectDocumentResponse>> uploadDocument(
             @PathVariable Long projectId,
             @RequestParam("file") MultipartFile file,
@@ -114,7 +125,7 @@ public class TechMilestoneDodController {
     }
 
     @PutMapping("/documents/{docId}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<TechProjectDocumentResponse>> updateDocument(
             @PathVariable Long projectId,
             @PathVariable Long docId,
@@ -127,7 +138,7 @@ public class TechMilestoneDodController {
     }
 
     @PostMapping(value = "/documents/{docId}/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<TechProjectDocumentResponse>> updateDocumentWithFile(
             @PathVariable Long projectId,
             @PathVariable Long docId,
@@ -143,7 +154,7 @@ public class TechMilestoneDodController {
     }
 
     @DeleteMapping("/documents/{docId}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<Void>> deleteDocument(
             @PathVariable Long projectId,
             @PathVariable Long docId) {

@@ -23,7 +23,7 @@ public class TechReportExportController {
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
     @GetMapping("/timesheet/export")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<byte[]> exportTimesheet(
             @RequestParam(required = false) Long projectId,
             @RequestParam(required = false) Long userId,
@@ -40,7 +40,7 @@ public class TechReportExportController {
     }
 
     @GetMapping("/skills/export")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<byte[]> exportSkillsMatrix(
             @RequestParam(required = false) Long departmentId) {
 
@@ -54,7 +54,7 @@ public class TechReportExportController {
     }
 
     @GetMapping("/reviews/export")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<byte[]> exportEvaluationCycle(
             @RequestParam Long cycleId) {
 

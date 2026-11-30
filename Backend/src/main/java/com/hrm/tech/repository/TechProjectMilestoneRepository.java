@@ -13,7 +13,12 @@ public interface TechProjectMilestoneRepository extends JpaRepository<TechProjec
 
     List<TechProjectMilestone> findByProjectIdOrderByDueDateAscIdAsc(Long projectId);
 
+    List<TechProjectMilestone> findBySprintIdOrderByDueDateAscIdAsc(Long sprintId);
+
     @Query("SELECT COALESCE(SUM(m.weightPercent), 0) FROM TechProjectMilestone m WHERE m.project.id = :projectId AND (:excludeId IS NULL OR m.id <> :excludeId)")
     Integer sumWeightPercentByProjectIdExcluding(@Param("projectId") Long projectId, @Param("excludeId") Long excludeId);
+
+    @Query("SELECT COALESCE(SUM(m.weightPercent), 0) FROM TechProjectMilestone m WHERE m.sprintId = :sprintId AND (:excludeId IS NULL OR m.id <> :excludeId)")
+    Integer sumWeightPercentBySprintIdExcluding(@Param("sprintId") Long sprintId, @Param("excludeId") Long excludeId);
 }
 

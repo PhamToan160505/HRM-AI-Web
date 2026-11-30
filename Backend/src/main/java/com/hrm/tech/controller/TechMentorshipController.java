@@ -21,21 +21,21 @@ public class TechMentorshipController {
     private final TechMentorshipService mentorshipService;
 
     @GetMapping("/department/{departmentId}")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<List<TechMentorshipProgramResponse>>> getDepartmentPrograms(
             @PathVariable Long departmentId) {
         return ResponseEntity.ok(ApiResponse.ok(mentorshipService.getDepartmentPrograms(departmentId)));
     }
 
     @GetMapping("/my-programs")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<List<TechMentorshipProgramResponse>>> getMyPrograms(
             @AuthenticationPrincipal CustomUserDetails userDetails) {
         return ResponseEntity.ok(ApiResponse.ok(mentorshipService.getMyPrograms(userDetails.getUserId())));
     }
 
     @PostMapping("/department/{departmentId}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<TechMentorshipProgramResponse>> createProgram(
             @PathVariable Long departmentId,
             @Valid @RequestBody CreateTechMentorshipRequest request,
@@ -45,14 +45,14 @@ public class TechMentorshipController {
     }
 
     @GetMapping("/programs/{programId}")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<TechMentorshipProgramResponse>> getProgramById(
             @PathVariable Long programId) {
         return ResponseEntity.ok(ApiResponse.ok(mentorshipService.getProgramById(programId)));
     }
 
     @PutMapping("/programs/{programId}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<TechMentorshipProgramResponse>> updateProgram(
             @PathVariable Long programId,
             @RequestBody UpdateTechMentorshipRequest request,
@@ -62,7 +62,7 @@ public class TechMentorshipController {
     }
 
     @PostMapping("/programs/{programId}/propose-graduation")
-    @PreAuthorize("hasAnyRole('NHAN_VIEN', 'TRUONG_PHONG', 'GIAM_DOC_PHONG_BAN', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<TechMentorshipProgramResponse>> proposeGraduation(
             @PathVariable Long programId,
             @Valid @RequestBody ProposeTechGraduationRequest request,
@@ -72,7 +72,7 @@ public class TechMentorshipController {
     }
 
     @DeleteMapping("/programs/{programId}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<Void>> deleteProgram(
             @PathVariable Long programId,
             @AuthenticationPrincipal CustomUserDetails userDetails) {
@@ -81,14 +81,14 @@ public class TechMentorshipController {
     }
 
     @GetMapping("/programs/{programId}/checkins")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<List<TechMentorshipCheckinResponse>>> getCheckins(
             @PathVariable Long programId) {
         return ResponseEntity.ok(ApiResponse.ok(mentorshipService.getProgramCheckins(programId)));
     }
 
     @PostMapping("/programs/{programId}/checkins")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<TechMentorshipCheckinResponse>> createCheckin(
             @PathVariable Long programId,
             @Valid @RequestBody CreateTechCheckinRequest request,
@@ -98,7 +98,7 @@ public class TechMentorshipController {
     }
 
     @PutMapping("/checkins/{checkinId}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<TechMentorshipCheckinResponse>> updateCheckin(
             @PathVariable Long checkinId,
             @Valid @RequestBody CreateTechCheckinRequest request,
@@ -108,7 +108,7 @@ public class TechMentorshipController {
     }
 
     @DeleteMapping("/checkins/{checkinId}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<Void>> deleteCheckin(
             @PathVariable Long checkinId,
             @AuthenticationPrincipal CustomUserDetails userDetails) {
@@ -117,7 +117,7 @@ public class TechMentorshipController {
     }
 
     @GetMapping("/smart-suggestions")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<TechSmartMentorSuggestionResponse>> getSmartSuggestions(
             @RequestParam Long menteeId,
             @RequestParam(required = false) Long skillId) {

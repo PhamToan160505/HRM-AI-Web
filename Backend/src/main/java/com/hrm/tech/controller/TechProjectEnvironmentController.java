@@ -21,14 +21,14 @@ public class TechProjectEnvironmentController {
     private final TechProjectEnvironmentService environmentService;
 
     @GetMapping("/environments")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<List<TechProjectEnvironmentResponse>>> getEnvironments(
             @PathVariable Long projectId) {
         return ResponseEntity.ok(ApiResponse.ok(environmentService.getEnvironments(projectId)));
     }
 
     @PostMapping("/environments")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<TechProjectEnvironmentResponse>> createEnvironment(
             @PathVariable Long projectId,
             @Valid @RequestBody CreateTechEnvironmentRequest request) {
@@ -37,7 +37,7 @@ public class TechProjectEnvironmentController {
     }
 
     @PutMapping("/environments/{envId}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<TechProjectEnvironmentResponse>> updateEnvironment(
             @PathVariable Long projectId,
             @PathVariable Long envId,
@@ -47,7 +47,7 @@ public class TechProjectEnvironmentController {
     }
 
     @DeleteMapping("/environments/{envId}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<Void>> deleteEnvironment(
             @PathVariable Long projectId,
             @PathVariable Long envId) {
@@ -56,7 +56,7 @@ public class TechProjectEnvironmentController {
     }
 
     @GetMapping("/environments/{envId}/deployments")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<List<TechDeploymentLogResponse>>> getDeploymentLogs(
             @PathVariable Long projectId,
             @PathVariable Long envId) {
@@ -64,7 +64,7 @@ public class TechProjectEnvironmentController {
     }
 
     @PostMapping("/environments/{envId}/deployments")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<TechDeploymentLogResponse>> createDeploymentLog(
             @PathVariable Long projectId,
             @PathVariable Long envId,
@@ -75,7 +75,7 @@ public class TechProjectEnvironmentController {
     }
 
     @GetMapping("/deployments")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<List<TechDeploymentLogResponse>>> getProjectDeploymentLogs(
             @PathVariable Long projectId) {
         return ResponseEntity.ok(ApiResponse.ok(environmentService.getProjectDeploymentLogs(projectId)));

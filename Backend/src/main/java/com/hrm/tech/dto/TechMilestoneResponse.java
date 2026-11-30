@@ -16,6 +16,7 @@ import java.time.LocalDateTime;
 public class TechMilestoneResponse {
     private Long id;
     private Long projectId;
+    private Long sprintId;
     private String projectCode;
     private String projectName;
     private String title;

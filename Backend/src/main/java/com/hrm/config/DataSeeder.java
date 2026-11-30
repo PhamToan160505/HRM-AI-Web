@@ -64,6 +64,7 @@ public class DataSeeder implements CommandLineRunner {
         seedTechSkillsAndCertificates();
         seedTechMilestonesAndWorklogs();
         seedTechPerformanceAndCertificates();
+        seedSalesDemoData();
     }
 
     private void migrateApplicationsTable() {
@@ -130,6 +131,15 @@ public class DataSeeder implements CommandLineRunner {
                     .build();
             departmentRepository.save(taiChinh);
             log.info("[Seed] Tạo phòng ban: Tài chính - Kế toán");
+        }
+
+        if (!departmentRepository.existsByTenPhong("Kinh doanh")) {
+            Department kinhDoanh = Department.builder()
+                    .tenPhong("Kinh doanh")
+                    .moTa("Quản lý khách hàng và hoạt động kinh doanh")
+                    .build();
+            departmentRepository.save(kinhDoanh);
+            log.info("[Seed] Tạo phòng ban: Kinh doanh");
         }
     }
 
@@ -341,6 +351,71 @@ public class DataSeeder implements CommandLineRunner {
                     taiChinhDeptId);
         }
 
+        // 11. Phòng Kinh doanh (đồng bộ tài khoản demo từ seed_sales_demo.sql, mật khẩu mặc định Admin@123)
+        Long kinhDoanhDeptId = departmentRepository.findByTenPhong("Kinh doanh")
+                .map(Department::getId)
+                .orElse(null);
+
+        if (!userRepository.existsByEmail("director@sales.example.test")) {
+            User gdKinhDoanh = User.builder()
+                    .hoTen("Hoàng Văn Giám Đốc Kinh Doanh")
+                    .email("director@sales.example.test")
+                    .passwordHash(hashedPassword)
+                    .role(Role.GIAM_DOC_PHONG_BAN)
+                    .departmentId(kinhDoanhDeptId)
+                    .chucVu("Giám đốc Kinh doanh")
+                    .active(true)
+                    .build();
+            userRepository.save(gdKinhDoanh);
+            log.info("[Seed] Tạo tài khoản: director@sales.example.test (GIAM_DOC_PHONG_BAN, phòng Kinh doanh id={})",
+                    kinhDoanhDeptId);
+        }
+
+        if (!userRepository.existsByEmail("manager@sales.example.test")) {
+            User tpKinhDoanh = User.builder()
+                    .hoTen("Lê Thị Trưởng Phòng Kinh Doanh")
+                    .email("manager@sales.example.test")
+                    .passwordHash(hashedPassword)
+                    .role(Role.TRUONG_PHONG)
+                    .departmentId(kinhDoanhDeptId)
+                    .chucVu("Trưởng phòng Kinh doanh")
+                    .active(true)
+                    .build();
+            userRepository.save(tpKinhDoanh);
+            log.info("[Seed] Tạo tài khoản: manager@sales.example.test (TRUONG_PHONG, phòng Kinh doanh id={})",
+                    kinhDoanhDeptId);
+        }
+
+        if (!userRepository.existsByEmail("employee-a@sales.example.test")) {
+            User nvAn = User.builder()
+                    .hoTen("Nguyễn An")
+                    .email("employee-a@sales.example.test")
+                    .passwordHash(hashedPassword)
+                    .role(Role.NHAN_VIEN)
+                    .departmentId(kinhDoanhDeptId)
+                    .chucVu("Chuyên viên Kinh doanh")
+                    .active(true)
+                    .build();
+            userRepository.save(nvAn);
+            log.info("[Seed] Tạo tài khoản: employee-a@sales.example.test (NHAN_VIEN, phòng Kinh doanh id={})",
+                    kinhDoanhDeptId);
+        }
+
+        if (!userRepository.existsByEmail("employee-b@sales.example.test")) {
+            User nvBinh = User.builder()
+                    .hoTen("Trần Bình")
+                    .email("employee-b@sales.example.test")
+                    .passwordHash(hashedPassword)
+                    .role(Role.NHAN_VIEN)
+                    .departmentId(kinhDoanhDeptId)
+                    .chucVu("Chuyên viên Kinh doanh")
+                    .active(true)
+                    .build();
+            userRepository.save(nvBinh);
+            log.info("[Seed] Tạo tài khoản: employee-b@sales.example.test (NHAN_VIEN, phòng Kinh doanh id={})",
+                    kinhDoanhDeptId);
+        }
+
         log.info("[Seed] Hoàn tất. Password mặc định: Admin@123 — đổi ngay trên môi trường production.");
     }
 
@@ -424,6 +499,22 @@ public class DataSeeder implements CommandLineRunner {
         });
         userRepository.findByEmail("ketoan@hrm.vn").ifPresent(u -> {
             u.setMaNhanVien("03000002");
+            userRepository.save(u);
+        });
+        userRepository.findByEmail("director@sales.example.test").ifPresent(u -> {
+            u.setMaNhanVien("79000104");
+            userRepository.save(u);
+        });
+        userRepository.findByEmail("manager@sales.example.test").ifPresent(u -> {
+            u.setMaNhanVien("79000101");
+            userRepository.save(u);
+        });
+        userRepository.findByEmail("employee-a@sales.example.test").ifPresent(u -> {
+            u.setMaNhanVien("79000102");
+            userRepository.save(u);
+        });
+        userRepository.findByEmail("employee-b@sales.example.test").ifPresent(u -> {
+            u.setMaNhanVien("79000103");
             userRepository.save(u);
         });
         log.info("[Seed] Đã cập nhật mã nhân viên tĩnh cho các tài khoản demo.");
@@ -1107,6 +1198,313 @@ public class DataSeeder implements CommandLineRunner {
         }
 
         log.info("[Seed] Đã khởi tạo dữ liệu mẫu Đánh giá Hiệu suất Kỹ sư (Q3-2026, Q4-2026) & Chứng chỉ sắp/đã hết hạn.");
+    }
+
+    /**
+     * Seed đầy đủ dữ liệu mẫu Phòng Kinh doanh (chuyển thể idempotent từ Backend/database/seed_sales_demo.sql):
+     * 6 Khách hàng, 8 Người liên hệ, 8 Sản phẩm/Dịch vụ, 8 Cơ hội, 10 Báo giá + 18 Dòng báo giá,
+     * 2 Hợp đồng + Lịch sử hợp đồng, 4 Phiếu bàn giao (gắn trực tiếp Phòng Công nghệ & Phòng Tài chính - Kế toán),
+     * 6 Lịch chăm sóc và mốc sự kiện DEMO_SEEDED.
+     */
+    private void seedSalesDemoData() {
+        try {
+            Integer hasSalesTables = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'sales_contract_history'",
+                    Integer.class);
+            if (hasSalesTables == null || hasSalesTables == 0) {
+                return;
+            }
+
+            Long salesDeptId = departmentRepository.findByTenPhong("Kinh doanh").map(Department::getId).orElse(null);
+            Long accountingDeptId = departmentRepository.findByTenPhong("Tài chính - Kế toán").map(Department::getId).orElse(null);
+            Long techDeptId = departmentRepository.findByTenPhong("Công nghệ").map(Department::getId).orElse(null);
+
+            Long managerId = userRepository.findByEmail("manager@sales.example.test").map(User::getId).orElse(null);
+            Long empA = userRepository.findByEmail("employee-a@sales.example.test").map(User::getId).orElse(null);
+            Long empB = userRepository.findByEmail("employee-b@sales.example.test").map(User::getId).orElse(null);
+            Long accountantId = userRepository.findByEmail("ketoan@hrm.vn")
+                    .or(() -> userRepository.findByEmail("ketoantruong@hrm.vn"))
+                    .map(User::getId).orElse(managerId);
+            Long techReceiverId = userRepository.findByEmail("dev_nam@hrm.vn")
+                    .or(() -> userRepository.findByEmail("truongphong_kt@hrm.vn"))
+                    .map(User::getId).orElse(managerId);
+
+            if (salesDeptId == null || managerId == null || empA == null || empB == null) {
+                return;
+            }
+
+            java.time.LocalDate demoDay = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+
+            // 1. 6 Khách hàng mẫu (5 hoạt động, 1 ngừng hoạt động)
+            Object[][] customers = {
+                    {"001", "[DEMO-KD] An Phát", empA, "anphat@sales.example.test", "0007900001", "TP. Hồ Chí Minh", "Website", true},
+                    {"002", "[DEMO-KD] Minh Tâm", empA, "minhtam@sales.example.test", "0007900002", "Hà Nội", "Giới thiệu", true},
+                    {"003", "[DEMO-KD] Hoàng Long", empA, "hoanglong@sales.example.test", "0007900003", "Đà Nẵng", "Hội thảo", true},
+                    {"004", "[DEMO-KD] GreenTech", empA, "greentech@sales.example.test", "0007900004", "Bình Dương", "Khách hàng cũ", true},
+                    {"005", "[DEMO-KD] Thiên Nam", empB, "thiennam@sales.example.test", "0007900005", "Đồng Nai", "Liên hệ trực tiếp", false},
+                    {"006", "[DEMO-KD] Bản Việt", empB, "banviet@sales.example.test", "0007900006", "Cần Thơ", "Website", true},
+            };
+            for (Object[] c : customers) {
+                jdbcTemplate.update("""
+                        INSERT INTO sales_customers(department_id, owner_id, name, tax_code, email, phone, address, source, notes, active)
+                        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                        WHERE NOT EXISTS (SELECT 1 FROM sales_customers WHERE email = ? OR tax_code = ?)
+                        """,
+                        salesDeptId, c[2], c[1], "DEMO-KD-" + c[0], c[3], c[4], c[5], c[6],
+                        "Dữ liệu giả lập phục vụ kiểm thử. Không dùng để liên hệ thực tế.", c[7],
+                        c[3], "DEMO-KD-" + c[0]);
+            }
+
+            // 2. 8 Người liên hệ
+            String[][] contacts = {
+                    {"anphat@sales.example.test", "[DEMO] Nguyễn Lan", "Giám đốc", "lan.anphat@sales.example.test"},
+                    {"anphat@sales.example.test", "[DEMO] Lê Hùng", "Đầu mối kỹ thuật", "hung.anphat@sales.example.test"},
+                    {"minhtam@sales.example.test", "[DEMO] Phạm Mai", "Phụ trách mua hàng", "mai.minhtam@sales.example.test"},
+                    {"minhtam@sales.example.test", "[DEMO] Trần Nam", "Phụ trách triển khai", "nam.minhtam@sales.example.test"},
+                    {"hoanglong@sales.example.test", "[DEMO] Đỗ Hà", "Giám đốc", "ha.hoanglong@sales.example.test"},
+                    {"greentech@sales.example.test", "[DEMO] Vũ Minh", "Điều phối dự án", "minh.greentech@sales.example.test"},
+                    {"thiennam@sales.example.test", "[DEMO] Bùi Sơn", "Giám đốc", "son.thiennam@sales.example.test"},
+                    {"banviet@sales.example.test", "[DEMO] Lý Thu", "Trưởng phòng Nhân sự", "thu.banviet@sales.example.test"},
+            };
+            for (String[] ct : contacts) {
+                jdbcTemplate.update("""
+                        INSERT INTO sales_contacts(customer_id, name, job_title, email)
+                        SELECT c.id, ?, ?, ? FROM sales_customers c
+                        WHERE c.email = ?
+                          AND NOT EXISTS (SELECT 1 FROM sales_contacts x WHERE x.customer_id = c.id AND x.email = ?)
+                        """, ct[1], ct[2], ct[3], ct[0], ct[3]);
+            }
+
+            // 3. 8 Sản phẩm & dịch vụ
+            Object[][] products = {
+                    {"CRM", "[DEMO-KD] Bản quyền CRM", "Gói", 80_000_000L, true},
+                    {"CUSTOM", "[DEMO-KD] Phát triển module riêng", "Module", 80_000_000L, true},
+                    {"DEPLOY", "[DEMO-KD] Triển khai phần mềm", "Gói", 20_000_000L, true},
+                    {"TRAIN", "[DEMO-KD] Đào tạo sử dụng", "Buổi", 5_000_000L, true},
+                    {"WEB", "[DEMO-KD] Website doanh nghiệp", "Gói", 60_000_000L, true},
+                    {"SAAS", "[DEMO-KD] Thuê bao SaaS", "Tháng", 4_000_000L, true},
+                    {"MAINT", "[DEMO-KD] Bảo trì phần mềm", "Tháng", 2_000_000L, true},
+                    {"OLD", "[DEMO-KD] Gói dịch vụ ngừng cung cấp", "Gói", 10_000_000L, false},
+            };
+            java.util.Map<String, String> productNameByCode = new java.util.HashMap<>();
+            java.util.Map<String, Long> productPriceByCode = new java.util.HashMap<>();
+            for (Object[] p : products) {
+                productNameByCode.put((String) p[0], (String) p[1]);
+                productPriceByCode.put((String) p[0], (Long) p[3]);
+                jdbcTemplate.update("""
+                        INSERT INTO sales_products(name, unit, unit_price, active, floor_price, standard_package, standard_scope)
+                        SELECT ?, ?, ?, ?, ?, FALSE, ?
+                        WHERE NOT EXISTS (SELECT 1 FROM sales_products WHERE name = ?)
+                        """, p[1], p[2], p[3], p[4], p[3], p[1], p[1]);
+            }
+
+            // 4. 8 Cơ hội bán hàng
+            Object[][] opportunities = {
+                    {"AP-CRM", "anphat@sales.example.test", "[DEMO-KD] CRM An Phát", "Quản lý 20 nhân viên bán hàng, khách hàng và báo giá.", 120_000_000L, 20, "NEW", null},
+                    {"AP-MAINT", "anphat@sales.example.test", "[DEMO-KD] Bảo trì An Phát", "Bảo trì ứng dụng hiện tại trong 12 tháng.", 24_000_000L, -5, "WON", null},
+                    {"MT-ERP", "minhtam@sales.example.test", "[DEMO-KD] ERP Minh Tâm", "Tích hợp kho, kế toán và báo cáo theo phòng ban.", 240_000_000L, 30, "NEGOTIATION", null},
+                    {"MT-WEB", "minhtam@sales.example.test", "[DEMO-KD] Website Minh Tâm", "Website giới thiệu doanh nghiệp và form tiếp nhận khách hàng.", 60_000_000L, 15, "PROPOSAL", null},
+                    {"HL-ECOM", "hoanglong@sales.example.test", "[DEMO-KD] Thương mại điện tử Hoàng Long", "Danh mục sản phẩm, đặt hàng và quản lý khách mua.", 150_000_000L, 25, "QUALIFIED", null},
+                    {"GT-SAAS", "greentech@sales.example.test", "[DEMO-KD] SaaS GreenTech", "Thuê bao phần mềm trong 12 tháng.", 48_000_000L, -2, "WON", null},
+                    {"TN-APP", "thiennam@sales.example.test", "[DEMO-KD] Ứng dụng Thiên Nam", "Ứng dụng quản lý nội bộ cho thiết bị di động.", 90_000_000L, -7, "LOST", "Khách hàng hoãn ngân sách triển khai."},
+                    {"BV-HRM", "banviet@sales.example.test", "[DEMO-KD] HRM Bản Việt", "Quản lý hồ sơ, chấm công và báo cáo nhân sự.", 180_000_000L, 18, "NEW", null},
+            };
+            java.util.Map<String, String[]> oppLookup = new java.util.HashMap<>();
+            for (Object[] o : opportunities) {
+                oppLookup.put((String) o[0], new String[]{(String) o[1], (String) o[2]});
+                jdbcTemplate.update("""
+                        INSERT INTO sales_opportunities(customer_id, title, requirements, expected_value, expected_close, stage, loss_reason)
+                        SELECT c.id, ?, ?, ?, ?, ?, ?
+                        FROM sales_customers c
+                        WHERE c.email = ?
+                          AND NOT EXISTS (SELECT 1 FROM sales_opportunities x WHERE x.customer_id = c.id AND x.title = ?)
+                        """, o[2], o[3], o[4], demoDay.plusDays((Integer) o[5]), o[6], o[7], o[1], o[2]);
+            }
+
+            // 5. 10 Báo giá theo phiên bản
+            Object[][] quotes = {
+                    {"Q-AP-CRM", "AP-CRM", 1, "DRAFT", 15, 5_000_000L, 100_000_000L, empA, false, 0L},
+                    {"Q-MT-ERP", "MT-ERP", 1, "PENDING_APPROVAL", 20, 0L, 200_000_000L, empA, false, 1L},
+                    {"Q-MT-WEB1", "MT-WEB", 1, "RETURNED", 15, 0L, 60_000_000L, empA, false, 2L},
+                    {"Q-HL-ECOM", "HL-ECOM", 2, "APPROVED", 15, 0L, 100_000_000L, empA, true, 2L},
+                    {"Q-BV-HRM", "BV-HRM", 2, "SENT", 15, 0L, 100_000_000L, empB, true, 3L},
+                    {"Q-GT-SAAS", "GT-SAAS", 1, "ACCEPTED", 20, 0L, 48_000_000L, empA, true, 4L},
+                    {"Q-AP-MAINT", "AP-MAINT", 1, "ACCEPTED", 20, 0L, 24_000_000L, empA, true, 4L},
+                    {"Q-MT-WEB2", "MT-WEB", 2, "DRAFT", 20, 5_000_000L, 60_000_000L, empA, false, 0L},
+                    {"Q-BV-OLD", "BV-HRM", 1, "DECLINED", 10, 0L, 120_000_000L, empB, true, 4L},
+                    {"Q-HL-EXPIRED", "HL-ECOM", 1, "SENT", -1, 0L, 120_000_000L, empA, true, 3L},
+            };
+            java.util.Map<String, Object[]> quoteLookup = new java.util.HashMap<>();
+            for (Object[] q : quotes) {
+                quoteLookup.put((String) q[0], q);
+                String[] opp = oppLookup.get((String) q[1]);
+                String status = (String) q[3];
+                boolean isNonDraft = !"DRAFT".equals(status) && !"RETURNED".equals(status);
+                String approvalLevel = isNonDraft ? "MANAGER" : null;
+                String routingReasons = isNonDraft ? "Báo giá mẫu để kiểm thử quy trình phê duyệt thương mại." : null;
+                String decisionNote = "RETURNED".equals(status)
+                        ? "[DEMO] Cần bổ sung phạm vi đào tạo và mốc bàn giao."
+                        : "[DEMO] Bản ghi ở trạng thái mẫu để kiểm thử.";
+                jdbcTemplate.update("""
+                        INSERT INTO sales_quotations(
+                            opportunity_id, customer_name, customer_address, customer_tax_code, opportunity_title,
+                            revision, status, valid_until, discount_amount, total_amount, terms,
+                            created_by, approved_by, decision_note, version, approval_level, routing_reasons
+                        )
+                        SELECT o.id, c.name, c.address, c.tax_code, o.title,
+                               ?, ?, ?, ?, ?, ?,
+                               ?, ?, ?, ?, ?, ?
+                        FROM sales_customers c
+                        JOIN sales_opportunities o ON o.customer_id = c.id AND o.title = ?
+                        WHERE c.email = ?
+                          AND NOT EXISTS (SELECT 1 FROM sales_quotations x WHERE x.opportunity_id = o.id AND x.revision = ?)
+                        """,
+                        q[2], status, demoDay.plusDays((Integer) q[4]), q[5], q[6],
+                        "Dữ liệu giả lập. Thanh toán 40% khi ký, 60% sau nghiệm thu. Số tiền là giá trị báo giá mẫu.",
+                        q[7], ((Boolean) q[8]) ? managerId : null, decisionNote, q[9], approvalLevel, routingReasons,
+                        opp[1], opp[0], q[2]);
+            }
+
+            // 6. 18 Dòng báo giá (gắn luôn snapshot catalog/floor/product_version theo V32)
+            Object[][] lines = {
+                    {"Q-AP-CRM", "CRM", 1}, {"Q-AP-CRM", "DEPLOY", 1}, {"Q-AP-CRM", "TRAIN", 1},
+                    {"Q-MT-ERP", "CUSTOM", 2}, {"Q-MT-ERP", "DEPLOY", 2},
+                    {"Q-MT-WEB1", "WEB", 1},
+                    {"Q-HL-ECOM", "CUSTOM", 1}, {"Q-HL-ECOM", "DEPLOY", 1},
+                    {"Q-BV-HRM", "CRM", 1}, {"Q-BV-HRM", "DEPLOY", 1},
+                    {"Q-GT-SAAS", "SAAS", 12}, {"Q-AP-MAINT", "MAINT", 12},
+                    {"Q-MT-WEB2", "WEB", 1}, {"Q-MT-WEB2", "TRAIN", 1},
+                    {"Q-BV-OLD", "CRM", 1}, {"Q-BV-OLD", "DEPLOY", 2},
+                    {"Q-HL-EXPIRED", "CUSTOM", 1}, {"Q-HL-EXPIRED", "DEPLOY", 2},
+            };
+            for (Object[] l : lines) {
+                Object[] q = quoteLookup.get((String) l[0]);
+                String[] opp = oppLookup.get((String) q[1]);
+                String prodName = productNameByCode.get((String) l[1]);
+                Long unitPrice = productPriceByCode.get((String) l[1]);
+                jdbcTemplate.update("""
+                        INSERT INTO sales_quotation_lines(
+                            quotation_id, product_id, description, unit, quantity, unit_price,
+                            catalog_price, floor_price, product_version, standard_package, standard_scope
+                        )
+                        SELECT q.id, p.id, p.name, p.unit, ?, ?,
+                               p.unit_price, p.floor_price, p.version, p.standard_package, p.standard_scope
+                        FROM sales_customers c
+                        JOIN sales_opportunities o ON o.customer_id = c.id AND o.title = ?
+                        JOIN sales_quotations q ON q.opportunity_id = o.id AND q.revision = ?
+                        JOIN sales_products p ON p.name = ?
+                        WHERE c.email = ?
+                          AND NOT EXISTS (SELECT 1 FROM sales_quotation_lines x WHERE x.quotation_id = q.id AND x.product_id = p.id)
+                        """, l[2], unitPrice, opp[1], q[2], prodName, opp[0]);
+            }
+
+            // 7. 2 Hợp đồng thương mại đã xác nhận (DEMO-KD-GT-SAAS, DEMO-KD-AP-MAINT) + lịch sử hợp đồng
+            Object[][] contracts = {
+                    {"GT-SAAS", "DEMO-KD-GT-SAAS", -2, 20, "Thuê bao SaaS cho 20 người dùng trong 12 tháng."},
+                    {"AP-MAINT", "DEMO-KD-AP-MAINT", -5, 120, "Bảo trì, sửa lỗi và hỗ trợ phần mềm trong 12 tháng."},
+            };
+            for (Object[] ct : contracts) {
+                String[] opp = oppLookup.get((String) ct[0]);
+                String contractNo = (String) ct[1];
+                jdbcTemplate.update("""
+                        INSERT INTO sales_contracts(
+                            quotation_id, contract_number, signed_date, end_date, signer, file_url,
+                            scope, milestones, payment_terms, created_by, status, legacy_record
+                        )
+                        SELECT q.id, ?, ?, ?, '[DEMO] Đại diện khách hàng', ?,
+                               ?, 'Tuần 1 khảo sát. Tuần 2 cấu hình. Tuần 3 đào tạo và nghiệm thu.',
+                               'Thanh toán 40% khi ký, 60% sau nghiệm thu. Đây là điều khoản giả lập.',
+                               ?, 'CONFIRMED', TRUE
+                        FROM sales_customers c
+                        JOIN sales_opportunities o ON o.customer_id = c.id AND o.title = ?
+                        JOIN sales_quotations q ON q.opportunity_id = o.id AND q.revision = 1
+                        WHERE c.email = ?
+                          AND NOT EXISTS (SELECT 1 FROM sales_contracts k WHERE k.quotation_id = q.id OR k.contract_number = ?)
+                        """,
+                        contractNo, demoDay.plusDays((Integer) ct[2]), demoDay.plusDays((Integer) ct[3]),
+                        "https://example.test/contracts/" + contractNo + ".pdf",
+                        ct[4], empA, opp[1], opp[0], contractNo);
+
+                jdbcTemplate.update("""
+                        INSERT INTO sales_contract_history(contract_id, version, action, note, snapshot, actor_id)
+                        SELECT k.id, 0, 'LEGACY_IMPORTED',
+                               'Hồ sơ mẫu được khởi tạo sẵn bởi DataSeeder phục vụ kiểm thử.',
+                               JSON_OBJECT('status', k.status, 'contract_number', k.contract_number, 'quotation_id', k.quotation_id,
+                                   'scope', k.scope, 'milestones', k.milestones, 'payment_terms', k.payment_terms,
+                                   'file_url', k.file_url, 'signed_date', k.signed_date, 'end_date', k.end_date, 'signer', k.signer),
+                               k.created_by
+                        FROM sales_contracts k
+                        WHERE k.contract_number = ?
+                          AND NOT EXISTS (SELECT 1 FROM sales_contract_history h WHERE h.contract_id = k.id AND h.version = 0)
+                        """, contractNo);
+            }
+
+            // 8. 4 Phiếu bàn giao hợp đồng (gắn đúng Phòng Công nghệ & Phòng Tài chính - Kế toán)
+            if (techDeptId != null && accountingDeptId != null) {
+                Object[][] handovers = {
+                        {"DEMO-KD-GT-SAAS", techDeptId, "PENDING", null, null},
+                        {"DEMO-KD-GT-SAAS", accountingDeptId, "ACCEPTED", accountantId, "[DEMO] Đã tiếp nhận lịch thanh toán."},
+                        {"DEMO-KD-AP-MAINT", techDeptId, "RETURNED", techReceiverId, "[DEMO] Cần làm rõ thời gian hỗ trợ và đầu mối nghiệm thu."},
+                        {"DEMO-KD-AP-MAINT", accountingDeptId, "PENDING", null, null},
+                };
+                for (Object[] h : handovers) {
+                    boolean hasReceiver = h[3] != null;
+                    jdbcTemplate.update("""
+                            INSERT INTO sales_handovers(contract_id, recipient_department_id, status, sent_by, received_by, response_note, responded_at, version)
+                            SELECT k.id, ?, ?, ?, ?, ?, ?, ?
+                            FROM sales_contracts k
+                            WHERE k.contract_number = ?
+                              AND NOT EXISTS (SELECT 1 FROM sales_handovers x WHERE x.contract_id = k.id AND x.recipient_department_id = ?)
+                            """,
+                            h[1], h[2], empA, h[3], h[4],
+                            hasReceiver ? java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")) : null,
+                            hasReceiver ? 1L : 0L,
+                            h[0], h[1]);
+                }
+            }
+
+            // 9. 6 Lịch chăm sóc & công việc (2 quá hạn, 1 hôm nay, 2 sắp tới, 1 hoàn tất)
+            Object[][] activities = {
+                    {"AP-CRM", "[DEMO-KD] Gọi khảo sát nhu cầu CRM", -2, false},
+                    {"MT-ERP", "[DEMO-KD] Gửi phương án tích hợp ERP", -1, false},
+                    {"HL-ECOM", "[DEMO-KD] Hẹn trình bày giải pháp", 2, false},
+                    {"GT-SAAS", "[DEMO-KD] Trao đổi gia hạn SaaS", 10, false},
+                    {"BV-HRM", "[DEMO-KD] Xác nhận nhu cầu HRM hôm nay", 0, false},
+                    {"AP-MAINT", "[DEMO-KD] Hoàn tất bàn giao bảo trì", -1, true},
+            };
+            for (Object[] a : activities) {
+                String[] opp = oppLookup.get((String) a[0]);
+                boolean done = (Boolean) a[3];
+                java.time.LocalDateTime dueAt = demoDay.plusDays((Integer) a[2]).atTime(23, 59, 0);
+                jdbcTemplate.update("""
+                        INSERT INTO sales_activities(customer_id, opportunity_id, subject, notes, due_at, completed_at, created_by)
+                        SELECT c.id, o.id, ?, 'Lịch chăm sóc giả lập để kiểm thử trạng thái.', ?, ?, c.owner_id
+                        FROM sales_customers c
+                        JOIN sales_opportunities o ON o.customer_id = c.id AND o.title = ?
+                        WHERE c.email = ?
+                          AND NOT EXISTS (SELECT 1 FROM sales_activities x WHERE x.customer_id = c.id AND x.subject = ?)
+                        """,
+                        a[1], dueAt,
+                        done ? java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")) : null,
+                        opp[1], opp[0], a[1]);
+            }
+
+            // 10. Mốc lịch sử DEMO_SEEDED
+            for (Object[] c : customers) {
+                jdbcTemplate.update("""
+                        INSERT INTO sales_events(customer_id, entity_type, entity_id, action, actor_id, details)
+                        SELECT x.id, 'CUSTOMER', x.id, 'DEMO_SEEDED', ?,
+                               'Dữ liệu giả lập Phòng Kinh doanh được nạp tự động bởi DataSeeder.'
+                        FROM sales_customers x
+                        WHERE x.email = ?
+                          AND NOT EXISTS (SELECT 1 FROM sales_events e WHERE e.customer_id = x.id AND e.action = 'DEMO_SEEDED')
+                        """, managerId, c[3]);
+            }
+
+            log.info("[Seed] Đã khởi tạo dữ liệu mẫu Phòng Kinh doanh (4 tài khoản, 6 khách hàng, 8 sản phẩm, 8 cơ hội, 10 báo giá, 2 hợp đồng, 4 bàn giao, 6 lịch chăm sóc).");
+        } catch (Exception e) {
+            log.warn("[Seed] Bỏ qua seed dữ liệu mẫu Phòng Kinh doanh do: {}", e.getMessage());
+        }
     }
 
     private String safeJson(Object obj) {

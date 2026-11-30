@@ -34,6 +34,9 @@ public class TechWorklog {
     @EqualsAndHashCode.Exclude
     private TechProjectMilestone milestone;
 
+    @Column(name = "task_id")
+    private Long taskId;
+
     @Column(name = "user_id", nullable = false)
     private Long userId;
 

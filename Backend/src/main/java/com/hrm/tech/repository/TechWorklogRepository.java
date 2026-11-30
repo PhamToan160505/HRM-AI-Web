@@ -113,6 +113,12 @@ public interface TechWorklogRepository extends JpaRepository<TechWorklog, Long> 
             @Param("projectId") Long projectId,
             @Param("status") WorklogApprovalStatus status);
 
+    @Query("SELECT w.taskId, COALESCE(SUM(w.hoursSpent), 0), COUNT(w) FROM TechWorklog w " +
+           "WHERE w.taskId IN :taskIds " +
+           "AND w.approvalStatus IN ('PENDING', 'APPROVED') " +
+           "GROUP BY w.taskId")
+    List<Object[]> summarizeLoggedHoursByTaskIds(@Param("taskIds") Collection<Long> taskIds);
+
     @Query("SELECT w FROM TechWorklog w " +
            "JOIN FETCH w.project p " +
            "WHERE (:startDate IS NULL OR w.workDate >= :startDate) " +

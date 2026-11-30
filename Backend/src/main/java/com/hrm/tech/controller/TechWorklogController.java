@@ -64,7 +64,7 @@ public class TechWorklogController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<List<TechWorklogResponse>>> getDepartmentWorklogs(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @RequestParam(required = false) Long projectId,
@@ -77,7 +77,7 @@ public class TechWorklogController {
     }
 
     @GetMapping("/paginated")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<DepartmentWorklogPageResponse>> getDepartmentWorklogsPaginated(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @RequestParam(required = false) Long projectId,
@@ -103,7 +103,7 @@ public class TechWorklogController {
     }
 
     @GetMapping("/analytics")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<WorklogAnalyticsResponse>> getAnalytics(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @RequestParam(required = false) String month) {
@@ -112,7 +112,7 @@ public class TechWorklogController {
     }
 
     @PutMapping("/{id}/approve")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<TechWorklogResponse>> approveWorklog(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long id) {
@@ -121,7 +121,7 @@ public class TechWorklogController {
     }
 
     @PutMapping("/{id}/reject")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<TechWorklogResponse>> rejectWorklog(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @PathVariable Long id,
@@ -131,7 +131,7 @@ public class TechWorklogController {
     }
 
     @PutMapping("/batch-approve")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<List<TechWorklogResponse>>> batchApproveWorklogs(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @Valid @RequestBody BatchApproveWorklogRequest request) {

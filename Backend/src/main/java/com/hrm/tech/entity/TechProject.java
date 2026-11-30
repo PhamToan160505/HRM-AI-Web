@@ -63,6 +63,21 @@ public class TechProject {
     @Column(name = "budget_amount", precision = 15, scale = 2)
     private BigDecimal budgetAmount;
 
+    @Column(name = "sales_contract_id", unique = true)
+    private Long salesContractId;
+
+    @Column(name = "sales_handover_id")
+    private Long salesHandoverId;
+
+    @Column(name = "client_name", length = 200)
+    private String clientName;
+
+    @Column(name = "contract_value", precision = 19, scale = 2)
+    private BigDecimal contractValue;
+
+    @Column(name = "estimated_effort_days", precision = 10, scale = 2)
+    private BigDecimal estimatedEffortDays;
+
     @Column(name = "created_by", nullable = false)
     private Long createdBy;
 

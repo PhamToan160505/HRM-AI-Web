@@ -166,6 +166,25 @@ public class TechMilestoneDodService {
         return mapDodToResponse(updated);
     }
 
+    @Transactional(readOnly = true)
+    public void verifyMilestoneBelongsToProject(Long projectId, Long milestoneId) {
+        TechProjectMilestone milestone = milestoneRepository.findById(milestoneId)
+                .orElseThrow(() -> AppException.notFound("Không tìm thấy mốc tiến độ với ID: " + milestoneId));
+        if (projectId == null || milestone.getProject() == null || !projectId.equals(milestone.getProject().getId())) {
+            throw AppException.badRequest("Mốc tiến độ không thuộc dự án này!");
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public void verifyDodItemBelongsToMilestone(Long projectId, Long milestoneId, Long itemId) {
+        verifyMilestoneBelongsToProject(projectId, milestoneId);
+        TechMilestoneDodItem item = dodItemRepository.findById(itemId)
+                .orElseThrow(() -> AppException.notFound("Không tìm thấy tiêu chí DoD với ID: " + itemId));
+        if (item.getMilestone() == null || !milestoneId.equals(item.getMilestone().getId())) {
+            throw AppException.badRequest("Tiêu chí DoD không thuộc mốc tiến độ này!");
+        }
+    }
+
     @Transactional
     public void deleteDodItem(Long itemId) {
         TechMilestoneDodItem item = dodItemRepository.findById(itemId)

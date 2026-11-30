@@ -45,6 +45,9 @@ public class TechProjectService {
     private final ObjectMapper objectMapper;
     private final NotificationService notificationService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     @Transactional(readOnly = true)
@@ -404,7 +407,7 @@ public class TechProjectService {
                 ? milestoneRepository.findByProjectIdOrderByDueDateAscIdAsc(project.getId())
                 : Collections.emptyList();
         LocalDate today = LocalDate.now();
-        Integer actualProgressPercent = TechMilestoneService.calculateActualProgressPercent(milestones);
+        Integer actualProgressPercent = computeProjectProgressModelB(project.getId(), milestones);
         int milestonesCount = milestones.size();
         int completedMilestonesCount = (int) milestones.stream()
                 .filter(m -> m.getStatus() == com.hrm.tech.entity.MilestoneStatus.COMPLETED)
@@ -439,6 +442,11 @@ public class TechProjectService {
                 .figmaUrl(project.getFigmaUrl())
                 .description(project.getDescription())
                 .budgetAmount(project.getBudgetAmount())
+                .salesContractId(project.getSalesContractId())
+                .salesHandoverId(project.getSalesHandoverId())
+                .clientName(project.getClientName())
+                .contractValue(project.getContractValue())
+                .estimatedEffortDays(project.getEstimatedEffortDays())
                 .createdBy(project.getCreatedBy())
                 .createdByName(createdByName)
                 .createdAt(project.getCreatedAt())
@@ -455,6 +463,51 @@ public class TechProjectService {
                 .totalApprovedHours(approvedHours)
                 .totalPendingHours(pendingHours)
                 .build();
+    }
+
+    /**
+     * Mô hình B: nếu dự án có Sprint (tech_project_sprints), tính tiến độ từng Sprint (<= 100%)
+     * rồi cộng trọng số theo planned_effort_days của từng Sprint. Dự án cũ không có Sprint giữ công thức cũ.
+     */
+    private Integer computeProjectProgressModelB(Long projectId, List<TechProjectMilestone> milestones) {
+        if (jdbcTemplate != null && projectId != null) {
+            try {
+                List<Map<String, Object>> sprints = jdbcTemplate.queryForList(
+                        "SELECT id, planned_effort_days, status FROM tech_project_sprints WHERE project_id = ? ORDER BY sprint_number ASC",
+                        projectId);
+                if (!sprints.isEmpty()) {
+                    Map<Long, List<TechProjectMilestone>> bySprint = milestones.stream()
+                            .filter(m -> m.getSprintId() != null)
+                            .collect(Collectors.groupingBy(TechProjectMilestone::getSprintId));
+                    double weightedSum = 0.0;
+                    double totalEffort = 0.0;
+                    for (Map<String, Object> sp : sprints) {
+                        Long sid = sp.get("id") instanceof Number n ? n.longValue() : null;
+                        double effort = sp.get("planned_effort_days") instanceof Number n ? n.doubleValue() : 10.0;
+                        if (effort <= 0) effort = 1.0;
+                        String st = String.valueOf(sp.get("status"));
+                        List<TechProjectMilestone> spMs = sid != null ? bySprint.getOrDefault(sid, List.of()) : List.of();
+                        double spProgress;
+                        if ("CLIENT_ACCEPTED".equals(st)) {
+                            spProgress = 100.0;
+                        } else if (!spMs.isEmpty()) {
+                            Integer p = TechMilestoneService.calculateActualProgressPercent(spMs);
+                            spProgress = p != null ? p : 0.0;
+                        } else {
+                            spProgress = 0.0;
+                        }
+                        weightedSum += spProgress * effort;
+                        totalEffort += effort;
+                    }
+                    if (totalEffort > 0) {
+                        return (int) Math.round(weightedSum / totalEffort);
+                    }
+                }
+            } catch (Exception ignored) {
+                // Bảng tech_project_sprints chưa tồn tại ở môi trường test cũ -> dùng công thức gốc
+            }
+        }
+        return TechMilestoneService.calculateActualProgressPercent(milestones);
     }
 
     private void sendTechNotification(Long userId, String type, String title, String content, String link) {

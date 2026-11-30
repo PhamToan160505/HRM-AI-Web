@@ -42,7 +42,7 @@ public class TechPerformanceController {
     }
 
     @GetMapping("/cycles")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or (hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG') and @techAccess.isTechManager(principal))")
     public ResponseEntity<ApiResponse<List<TechEvaluationCycleResponse>>> getCycles(
             @AuthenticationPrincipal CustomUserDetails userDetails) {
         return ResponseEntity.ok(ApiResponse.ok(
@@ -50,7 +50,7 @@ public class TechPerformanceController {
     }
 
     @PostMapping("/cycles")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or (hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG') and @techAccess.isTechManager(principal))")
     public ResponseEntity<ApiResponse<TechEvaluationCycleResponse>> createCycle(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @Valid @RequestBody CreateTechEvaluationCycleRequest req) {
@@ -60,7 +60,7 @@ public class TechPerformanceController {
     }
 
     @PutMapping("/cycles/{id}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or (hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG') and @techAccess.isTechManager(principal))")
     public ResponseEntity<ApiResponse<TechEvaluationCycleResponse>> updateCycle(
             @PathVariable Long id,
             @AuthenticationPrincipal CustomUserDetails userDetails,
@@ -71,7 +71,7 @@ public class TechPerformanceController {
     }
 
     @DeleteMapping("/cycles/{id}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or (hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG') and @techAccess.isTechManager(principal))")
     public ResponseEntity<ApiResponse<Void>> deleteCycle(
             @PathVariable Long id,
             @AuthenticationPrincipal CustomUserDetails userDetails) {
@@ -80,7 +80,7 @@ public class TechPerformanceController {
     }
 
     @GetMapping("/paginated")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or (hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG') and @techAccess.isTechManager(principal))")
     public ResponseEntity<ApiResponse<TechPerformancePageResponse>> getReviewsPaginated(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @RequestParam(required = false) Long cycleId,
@@ -96,7 +96,7 @@ public class TechPerformanceController {
     }
 
     @GetMapping("/analytics")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or (hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG') and @techAccess.isTechManager(principal))")
     public ResponseEntity<ApiResponse<TechPerformanceAnalyticsResponse>> getAnalytics(
             @AuthenticationPrincipal CustomUserDetails userDetails,
             @RequestParam(required = false) Long cycleId) {
@@ -114,7 +114,7 @@ public class TechPerformanceController {
     }
 
     @PostMapping("/{id}/recalculate-telemetry")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or (hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG') and @techAccess.isTechManager(principal))")
     public ResponseEntity<ApiResponse<TechPerformanceReviewResponse>> recalculateTelemetry(
             @PathVariable Long id,
             @AuthenticationPrincipal CustomUserDetails userDetails) {
@@ -124,7 +124,7 @@ public class TechPerformanceController {
     }
 
     @PostMapping("/{id}/ai-copilot")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or (hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG') and @techAccess.isTechManager(principal))")
     public ResponseEntity<ApiResponse<TechAiCopilotResponse>> generateAiCopilot(
             @PathVariable Long id,
             @AuthenticationPrincipal CustomUserDetails userDetails) {
@@ -134,7 +134,7 @@ public class TechPerformanceController {
     }
 
     @PutMapping("/{id}/evaluate")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'CEO', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or (hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG') and @techAccess.isTechManager(principal))")
     public ResponseEntity<ApiResponse<TechPerformanceReviewResponse>> evaluateReview(
             @PathVariable Long id,
             @AuthenticationPrincipal CustomUserDetails userDetails,
@@ -147,7 +147,7 @@ public class TechPerformanceController {
     }
 
     @GetMapping("/career-timeline/{employeeId}")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN', 'NHAN_VIEN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<List<TechCareerEventResponse>>> getEmployeeCareerTimeline(
             @PathVariable Long employeeId,
             @AuthenticationPrincipal CustomUserDetails userDetails) {
@@ -156,7 +156,7 @@ public class TechPerformanceController {
     }
 
     @PutMapping("/{id}/final-decision")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or (hasRole('GIAM_DOC_PHONG_BAN') and @techAccess.isTechDirector(principal))")
     public ResponseEntity<ApiResponse<TechPerformanceReviewResponse>> finalDecision(
             @PathVariable Long id,
             @AuthenticationPrincipal CustomUserDetails userDetails,

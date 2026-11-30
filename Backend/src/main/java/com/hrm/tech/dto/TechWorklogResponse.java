@@ -24,6 +24,7 @@ public class TechWorklogResponse {
     private ProjectType projectType;
     private Long milestoneId;
     private String milestoneTitle;
+    private Long taskId;
     private Long userId;
     private String userName;
     private String userMaNhanVien;

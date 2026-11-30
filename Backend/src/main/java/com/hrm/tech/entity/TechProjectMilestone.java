@@ -27,6 +27,9 @@ public class TechProjectMilestone {
     @EqualsAndHashCode.Exclude
     private TechProject project;
 
+    @Column(name = "sprint_id")
+    private Long sprintId;
+
     @Column(name = "title", nullable = false, length = 200)
     private String title;
 

@@ -25,14 +25,14 @@ public class TechMilestoneController {
     private final TechProjectHealthService healthService;
 
     @GetMapping("/milestones")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<ProjectMilestonesSummaryResponse>> getProjectMilestones(
             @PathVariable Long projectId) {
         return ResponseEntity.ok(ApiResponse.ok(milestoneService.getProjectMilestones(projectId)));
     }
 
     @PostMapping("/milestones")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<TechMilestoneResponse>> createMilestone(
             @PathVariable Long projectId,
             @Valid @RequestBody CreateMilestoneRequest request,
@@ -42,7 +42,7 @@ public class TechMilestoneController {
     }
 
     @PutMapping("/milestones/{milestoneId}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<TechMilestoneResponse>> updateMilestone(
             @PathVariable Long projectId,
             @PathVariable Long milestoneId,
@@ -52,7 +52,7 @@ public class TechMilestoneController {
     }
 
     @DeleteMapping("/milestones/{milestoneId}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<Void>> deleteMilestone(
             @PathVariable Long projectId,
             @PathVariable Long milestoneId) {
@@ -61,7 +61,7 @@ public class TechMilestoneController {
     }
 
     @PostMapping("/health-brief")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<ProjectHealthBriefResponse>> generateHealthBrief(
             @PathVariable Long projectId) {
         ProjectHealthBriefResponse brief = healthService.generateHealthBrief(projectId);

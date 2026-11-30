@@ -53,6 +53,18 @@ public class GeminiClientService {
     }
 
     public Mono<String> callGemini(String prompt, int timeoutSeconds, int maxRetry) {
+        return callGeminiInternal(prompt, timeoutSeconds, maxRetry, false);
+    }
+
+    /**
+     * Gọi Gemini API với chế độ ép trả JSON chuẩn (responseMimeType = application/json),
+     * nhanh hơn và ổn định hơn rõ rệt cho các tác vụ có cấu trúc (AI chia Sprint, chia Task).
+     */
+    public Mono<String> callGeminiJson(String prompt, int timeoutSeconds, int maxRetry) {
+        return callGeminiInternal(prompt, timeoutSeconds, maxRetry, true);
+    }
+
+    private Mono<String> callGeminiInternal(String prompt, int timeoutSeconds, int maxRetry, boolean jsonMode) {
         String url = "/models/" + model + ":generateContent?key=" + apiKey;
 
         String requestBody;
@@ -63,12 +75,17 @@ public class GeminiClientService {
                     .putArray("parts")
                     .addObject()
                     .put("text", prompt == null ? "" : prompt);
+            if (jsonMode) {
+                ObjectNode genCfg = rootNode.putObject("generationConfig");
+                genCfg.put("responseMimeType", "application/json");
+                genCfg.put("temperature", 0.2);
+            }
             requestBody = objectMapper.writeValueAsString(rootNode);
         } catch (Exception e) {
             return Mono.error(new RuntimeException("Lỗi serialize JSON cho Gemini: " + e.getMessage()));
         }
 
-        log.debug("[Gemini] Calling model={}, promptLen={}", model, prompt != null ? prompt.length() : 0);
+        log.debug("[Gemini] Calling model={}, jsonMode={}, promptLen={}", model, jsonMode, prompt != null ? prompt.length() : 0);
 
         return webClient.post()
                 .uri(url)
@@ -151,11 +168,18 @@ public class GeminiClientService {
                 JsonNode content = root.get("candidates").get(0).get("content");
                 if (content != null && content.has("parts") && content.get("parts").isArray()
                         && content.get("parts").size() > 0) {
+                    // Ưu tiên lấy text part chính thức (bỏ qua thought part nếu model có trả thinking riêng)
+                    String fallbackThought = null;
                     for (JsonNode part : content.get("parts")) {
                         if (part.has("text")) {
+                            if (part.path("thought").asBoolean(false)) {
+                                if (fallbackThought == null) fallbackThought = part.get("text").asText("").trim();
+                                continue;
+                            }
                             return part.get("text").asText("").trim();
                         }
                     }
+                    if (fallbackThought != null) return fallbackThought;
                     return ""; // Không có text part (ví dụ: chỉ có functionCall)
                 }
             }

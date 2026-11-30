@@ -16,6 +16,8 @@ public class CreateWorklogRequest {
 
     private Long milestoneId;
 
+    private Long taskId;
+
     @NotNull(message = "Vui lòng chọn ngày làm việc")
     private LocalDate workDate;
 

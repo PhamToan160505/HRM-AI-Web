@@ -33,6 +33,12 @@ public class TechMilestoneService {
     private final UserRepository userRepository;
     private final TechMilestoneDodItemRepository dodItemRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hrm.notification.service.NotificationService notificationService;
+
     @Transactional(readOnly = true)
     public ProjectMilestonesSummaryResponse getProjectMilestones(Long projectId) {
         TechProject project = projectRepository.findById(projectId)
@@ -81,7 +87,7 @@ public class TechMilestoneService {
         }
 
         int weight = req.getWeightPercent() != null ? req.getWeightPercent() : 0;
-        validateWeightCapacity(projectId, null, weight);
+        validateWeightCapacity(projectId, req.getSprintId(), null, weight);
 
         int completion = req.getCompletionPercent() != null ? req.getCompletionPercent() : 0;
         MilestoneStatus status = req.getStatus() != null ? req.getStatus() : MilestoneStatus.NOT_STARTED;
@@ -98,6 +104,7 @@ public class TechMilestoneService {
 
         TechProjectMilestone milestone = TechProjectMilestone.builder()
                 .project(project)
+                .sprintId(req.getSprintId())
                 .title(req.getTitle().trim())
                 .description(req.getDescription() != null ? req.getDescription().trim() : null)
                 .dueDate(req.getDueDate())
@@ -130,9 +137,11 @@ public class TechMilestoneService {
             throw AppException.badRequest("Không thể chuyển hạn chót bàn giao sang ngày trong quá khứ!");
         }
 
+        Long targetSprintId = req.getSprintId() != null ? req.getSprintId() : milestone.getSprintId();
         int weight = req.getWeightPercent() != null ? req.getWeightPercent() : milestone.getWeightPercent();
-        validateWeightCapacity(projectId, milestoneId, weight);
+        validateWeightCapacity(projectId, targetSprintId, milestoneId, weight);
 
+        MilestoneStatus previousStatus = milestone.getStatus();
         int completion = req.getCompletionPercent() != null ? req.getCompletionPercent() : milestone.getCompletionPercent();
         MilestoneStatus status = req.getStatus() != null ? req.getStatus() : milestone.getStatus();
 
@@ -154,6 +163,7 @@ public class TechMilestoneService {
             }
         }
 
+        milestone.setSprintId(targetSprintId);
         milestone.setTitle(req.getTitle().trim());
         milestone.setDescription(req.getDescription() != null ? req.getDescription().trim() : null);
         milestone.setDueDate(req.getDueDate());
@@ -164,6 +174,9 @@ public class TechMilestoneService {
                 ? req.getDeliverableUrl().trim() : null);
 
         TechProjectMilestone updated = milestoneRepository.save(milestone);
+        if (previousStatus != status && (status == MilestoneStatus.DELAYED || status == MilestoneStatus.COMPLETED)) {
+            notifySalesOnMilestoneTransition(updated, status);
+        }
         log.info("[Tech] Cập nhật milestone ID {} của dự án {}: status={}, completion={}%",
                 milestoneId, milestone.getProject().getProjectCode(), status, completion);
         return mapToResponse(updated);
@@ -218,9 +231,20 @@ public class TechMilestoneService {
                 && !m.getDueDate().isAfter(today.plusDays(3));
     }
 
-    private void validateWeightCapacity(Long projectId, Long excludeId, int newWeight) {
+    private void validateWeightCapacity(Long projectId, Long sprintId, Long excludeId, int newWeight) {
         if (newWeight < 0 || newWeight > 100) {
             throw AppException.badRequest("Trọng số mốc tiến độ phải nằm trong khoảng 0% - 100%!");
+        }
+        if (sprintId != null) {
+            // Mô hình B: mỗi Sprint (CORE hoặc CHANGE_REQUEST) có quỹ trọng số độc lập <= 100%
+            Integer existingSprintWeight = milestoneRepository.sumWeightPercentBySprintIdExcluding(sprintId, excludeId);
+            int otherWeight = existingSprintWeight != null ? existingSprintWeight : 0;
+            if (otherWeight + newWeight > 100) {
+                int remaining = Math.max(0, 100 - otherWeight);
+                throw AppException.badRequest("Tổng trọng số các mốc trong Sprint này không được vượt quá 100% "
+                        + "(hiện các mốc khác đã chiếm " + otherWeight + "%, chỉ còn tối đa " + remaining + "%).");
+            }
+            return;
         }
         Integer existingWeight = milestoneRepository.sumWeightPercentByProjectIdExcluding(projectId, excludeId);
         int otherWeight = existingWeight != null ? existingWeight : 0;
@@ -228,6 +252,51 @@ public class TechMilestoneService {
             int remaining = Math.max(0, 100 - otherWeight);
             throw AppException.badRequest("Tổng trọng số các mốc trong dự án không được vượt quá 100% "
                     + "(hiện tại các mốc khác đã chiếm " + otherWeight + "%, chỉ còn tối đa " + remaining + "%).");
+        }
+    }
+
+    private void notifySalesOnMilestoneTransition(TechProjectMilestone milestone, MilestoneStatus status) {
+        if (jdbcTemplate == null || notificationService == null || milestone.getProject() == null) return;
+        Long contractId = milestone.getProject().getSalesContractId();
+        if (contractId == null) return;
+        try {
+            var rows = jdbcTemplate.queryForList("""
+                    SELECT k.contract_number, c.owner_id, c.name AS customer_name
+                    FROM sales_contracts k
+                    JOIN sales_quotations q ON q.id = k.quotation_id
+                    JOIN sales_opportunities o ON o.id = q.opportunity_id
+                    JOIN sales_customers c ON c.id = o.customer_id
+                    WHERE k.id = ?
+                    """, contractId);
+            if (rows.isEmpty()) return;
+            var row = rows.get(0);
+            Long ownerId = row.get("owner_id") instanceof Number n ? n.longValue() : null;
+            if (ownerId == null) return;
+            String contractNo = String.valueOf(row.get("contract_number"));
+            String customerName = String.valueOf(row.get("customer_name"));
+            if (status == MilestoneStatus.DELAYED) {
+                notificationService.createNotification(
+                        ownerId,
+                        "SALES_DELIVERY_ALERT",
+                        "Cảnh báo trễ mốc triển khai: " + contractNo,
+                        "Dự án " + milestone.getProject().getProjectCode() + " (" + customerName + ") có mốc '"
+                                + milestone.getTitle() + "' chuyển sang Chậm tiến độ (hạn " + milestone.getDueDate() + ").",
+                        "CANH_BAO",
+                        "/sales?tab=contracts"
+                );
+            } else if (status == MilestoneStatus.COMPLETED) {
+                notificationService.createNotification(
+                        ownerId,
+                        "SALES_DELIVERY_ALERT",
+                        "Hoàn tất mốc triển khai: " + contractNo,
+                        "Dự án " + milestone.getProject().getProjectCode() + " (" + customerName + ") vừa nghiệm thu xong mốc '"
+                                + milestone.getTitle() + "' (100%).",
+                        "THONG_TIN",
+                        "/sales?tab=contracts"
+                );
+            }
+        } catch (Exception e) {
+            log.warn("[Tech-Sales] Không gửi được cảnh báo milestone tới Sales: {}", e.getMessage());
         }
     }
 
@@ -244,6 +313,7 @@ public class TechMilestoneService {
         return TechMilestoneResponse.builder()
                 .id(m.getId())
                 .projectId(m.getProject().getId())
+                .sprintId(m.getSprintId())
                 .projectCode(m.getProject().getProjectCode())
                 .projectName(m.getProject().getProjectName())
                 .title(m.getTitle())

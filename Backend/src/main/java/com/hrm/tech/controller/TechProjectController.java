@@ -25,7 +25,7 @@ public class TechProjectController {
     private final TechProjectService techProjectService;
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<List<TechProjectResponse>>> getAllProjects(
             @RequestParam(required = false) ProjectStatus status,
             @RequestParam(required = false) String keyword) {
@@ -34,6 +34,7 @@ public class TechProjectController {
     }
 
     @GetMapping("/my-projects")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<List<TechProjectResponse>>> getMyProjects(
             @AuthenticationPrincipal CustomUserDetails userDetails) {
         List<TechProjectResponse> myProjects = techProjectService.getMyProjects(userDetails.getUserId());
@@ -41,7 +42,7 @@ public class TechProjectController {
     }
 
     @GetMapping("/bench")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<List<TechBenchUserResponse>>> getBenchEngineers(
             @AuthenticationPrincipal CustomUserDetails userDetails) {
         Long deptId = (userDetails.getRole() == Role.CEO || userDetails.getRole() == Role.ADMIN)
@@ -52,14 +53,14 @@ public class TechProjectController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('CEO', 'GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<TechProjectResponse>> getProjectById(@PathVariable Long id) {
         TechProjectResponse project = techProjectService.getProjectById(id);
         return ResponseEntity.ok(ApiResponse.ok(project));
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<TechProjectResponse>> createProject(
             @Valid @RequestBody CreateProjectRequest request,
             @AuthenticationPrincipal CustomUserDetails userDetails) {
@@ -68,7 +69,7 @@ public class TechProjectController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<TechProjectResponse>> updateProject(
             @PathVariable Long id,
             @Valid @RequestBody UpdateProjectRequest request) {
@@ -77,14 +78,14 @@ public class TechProjectController {
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<Void>> deleteProject(@PathVariable Long id) {
         techProjectService.deleteProject(id);
         return ResponseEntity.ok(ApiResponse.ok(null, "Đã xóa dự án thành công"));
     }
 
     @PostMapping("/{id}/members")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<TechProjectMemberResponse>> addMember(
             @PathVariable Long id,
             @Valid @RequestBody AddProjectMemberRequest request) {
@@ -93,7 +94,7 @@ public class TechProjectController {
     }
 
     @PutMapping("/{id}/members/{memberId}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<TechProjectMemberResponse>> updateMember(
             @PathVariable Long id,
             @PathVariable Long memberId,
@@ -103,7 +104,7 @@ public class TechProjectController {
     }
 
     @DeleteMapping("/{id}/members/{memberId}")
-    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'ADMIN')")
+    @PreAuthorize("hasRole('ADMIN') or @techAccess.isTechManager(principal)")
     public ResponseEntity<ApiResponse<Void>> removeMember(
             @PathVariable Long id,
             @PathVariable Long memberId) {
