@@ -46,6 +46,34 @@ const TASK_TYPE_CONFIG = {
   },
 };
 
+export const TECH_HR_TASK_TYPES = new Set(Object.keys(TASK_TYPE_CONFIG));
+
+const computeFallbackSlaFromTasks = (hrTasks, rawSla) => {
+  if (!rawSla) return null;
+  if (Number(rawSla.totalTasks) === hrTasks.length) return rawSla;
+  const openTasks = hrTasks.filter((t) => t.status === 'OPEN').length;
+  const inProgressTasks = hrTasks.filter((t) => t.status === 'IN_PROGRESS').length;
+  const completedTasks = hrTasks.filter((t) => t.status === 'COMPLETED').length;
+  const overdueTasks = hrTasks.filter((t) => Boolean(t.overdue)).length;
+  const completedWithDue = hrTasks.filter((t) => t.status === 'COMPLETED' && t.dueDate && t.completedAt);
+  const completedOnTime = completedWithDue.filter((t) => String(t.completedAt).slice(0, 10) <= String(t.dueDate)).length;
+  const onTimeCompletionRate =
+    completedWithDue.length === 0
+      ? completedTasks > 0
+        ? 100
+        : 0
+      : Math.round((completedOnTime * 1000) / completedWithDue.length) / 10;
+  return {
+    ...rawSla,
+    totalTasks: hrTasks.length,
+    openTasks,
+    inProgressTasks,
+    completedTasks,
+    overdueTasks,
+    onTimeCompletionRate,
+  };
+};
+
 const PRIORITY_BADGE = {
   URGENT: 'bg-rose-100 text-rose-800 border-rose-200',
   HIGH: 'bg-amber-100 text-amber-800 border-amber-200',
@@ -102,8 +130,11 @@ export default function CrossDeptHandoffPanel({
           ? api.get('/api/tech-hr/handoff-tasks/sla-summary').catch(() => ({ data: { data: null } }))
           : Promise.resolve({ data: { data: null } }),
       ]);
-      setTasks(tasksRes.data?.data || []);
-      setSla(slaRes.data?.data || null);
+      const rawTasks = tasksRes.data?.data || [];
+      const hrTasks = rawTasks.filter((t) => TECH_HR_TASK_TYPES.has(t.taskType));
+      setTasks(hrTasks);
+      const rawSla = slaRes.data?.data || null;
+      setSla(direction === 'ALL' ? computeFallbackSlaFromTasks(hrTasks, rawSla) : rawSla);
     } catch (err) {
       toast?.show('Lỗi tải tác vụ liên phòng', err.response?.data?.message || 'Không thể kết nối máy chủ', 'error');
     } finally {

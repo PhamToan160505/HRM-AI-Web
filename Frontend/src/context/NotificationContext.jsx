@@ -55,6 +55,9 @@ export const NotificationProvider = ({ children }) => {
         },
         (recruitmentSync) => {
           window.dispatchEvent(new CustomEvent('hrm:recruitment-sync', { detail: recruitmentSync }));
+        },
+        (salesSync) => {
+          window.dispatchEvent(new CustomEvent('hrm:sales-sync', { detail: salesSync }));
         }
       );
     }

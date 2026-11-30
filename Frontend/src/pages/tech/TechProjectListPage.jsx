@@ -18,13 +18,15 @@ import {
   Clock,
   TrendingUp,
   ArrowLeftRight,
+  Sparkles,
+  ArrowRight,
 } from 'lucide-react';
 import { MotionConfig, motion, AnimatePresence } from 'framer-motion';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from 'recharts';
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../components/common/Toast';
-import { PROJECT_STATUS_CONFIG, computeTimelineHealth, getCurrentMonthStr } from './techHelpers';
+import { PROJECT_STATUS_CONFIG, computeTimelineHealth, getCurrentMonthStr, isTechDepartment } from './techHelpers';
 import {
   isMatchingLiveNotificationNavToken,
   clearLiveNotificationNavToken,
@@ -41,8 +43,9 @@ import TechProfileModal from './components/TechProfileModal';
 import ProjectSelectModal from './components/ProjectSelectModal';
 import CreateEvaluationCycleModal from './components/CreateEvaluationCycleModal';
 import TechReviewDetailModal from './components/TechReviewDetailModal';
-import CrossDeptHandoffPanel from './components/CrossDeptHandoffPanel';
+import CrossDeptHandoffPanel, { TECH_HR_TASK_TYPES } from './components/CrossDeptHandoffPanel';
 import TechGapRequisitionModal from './components/TechGapRequisitionModal';
+import ProvisionProjectFromHandoverModal from './components/ProvisionProjectFromHandoverModal';
 
 function StatusDonutTooltip({ active, payload }) {
   if (!active || !payload || !payload.length) return null;
@@ -66,7 +69,8 @@ export default function TechProjectListPage() {
   const location = useLocation();
   const roleNormalized = user?.role?.toLowerCase() || '';
   const isCeo = roleNormalized === 'ceo';
-  const isReadOnly = isCeo;
+  const isTechDept = isTechDepartment(user?.tenPhong);
+  const isReadOnly = isCeo || (roleNormalized !== 'admin' && !isTechDept);
 
   const roleBadgeLabel =
     roleNormalized === 'giam_doc_phong_ban'
@@ -163,13 +167,24 @@ export default function TechProjectListPage() {
   const [isHandoffOpen, setIsHandoffOpen] = useState(false);
   const [openHandoffCount, setOpenHandoffCount] = useState(0);
   const [gapReqModalState, setGapReqModalState] = useState({ isOpen: false, project: null, skills: [], reason: '' });
+  const [salesInbox, setSalesInbox] = useState(null);
+  const [readyHandovers, setReadyHandovers] = useState([]);
+  const [provisionHandover, setProvisionHandover] = useState(null);
+
+  const loadSalesBridge = useCallback(() => {
+    api.get('/api/tech-sales/tech-inbox-summary').then((r) => setSalesInbox(r.data?.data || null)).catch(() => {});
+    api.get('/api/tech-sales/handovers/ready-for-project').then((r) => setReadyHandovers(r.data?.data || [])).catch(() => {});
+  }, []);
 
   useEffect(() => {
     api
       .get('/api/tech-hr/handoff-tasks', { params: { direction: 'INCOMING', status: 'OPEN' } })
-      .then((res) => setOpenHandoffCount((res.data?.data || []).length))
+      .then((res) =>
+        setOpenHandoffCount((res.data?.data || []).filter((t) => TECH_HR_TASK_TYPES.has(t.taskType)).length)
+      )
       .catch(() => {});
-  }, []);
+    loadSalesBridge();
+  }, [loadSalesBridge]);
   const [staffingProject, setStaffingProject] = useState(null);
   const [staffingInitialUserId, setStaffingInitialUserId] = useState(null);
   const [staffingInitialAllocation, setStaffingInitialAllocation] = useState(null);
@@ -972,6 +987,96 @@ export default function TechProjectListPage() {
           </div>
         </motion.div>
 
+        {/* Hộp thư Liên kết Phòng Kinh doanh <-> Phòng Công nghệ (Module S1 & S2) */}
+        {!isReadOnly &&
+          salesInbox &&
+          (salesInbox.pendingTechnicalReviewsCount > 0 ||
+            salesInbox.pendingHandoversCount > 0 ||
+            salesInbox.acceptedHandoversWithoutProjectCount > 0 ||
+            salesInbox.pendingTechEstimateCrCount > 0 ||
+            salesInbox.approvedCrAwaitingSprintCount > 0) && (
+            <div className="bg-gradient-to-r from-[#0F2557] to-[#1E3A8A] rounded-2xl p-4 sm:p-5 text-white shadow-sm space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white/15 border border-white/25 text-blue-100">
+                    <Sparkles size={12} />
+                    <span>Liên kết Phòng Kinh doanh ↔ Phòng Công nghệ</span>
+                  </div>
+                  <p className="text-sm font-extrabold">
+                    Có đầu việc thương mại &amp; hợp đồng đang chờ Phòng Công nghệ xử lý
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate(roleNormalized === 'giam_doc_phong_ban' ? '/director/sales' : '/manager/sales')
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-[#0F2557] hover:bg-blue-50 text-xs font-bold shadow-xs cursor-pointer"
+                >
+                  <span>Mở Thẩm định &amp; Bàn giao Kinh doanh</span>
+                  <ArrowRight size={14} />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2 text-xs tabular-nums">
+                {salesInbox.pendingTechnicalReviewsCount > 0 && (
+                  <span className="px-3 py-1 rounded-xl bg-white/15 border border-white/20">
+                    Báo giá chờ thẩm định: <strong>{salesInbox.pendingTechnicalReviewsCount}</strong>
+                  </span>
+                )}
+                {salesInbox.pendingHandoversCount > 0 && (
+                  <span className="px-3 py-1 rounded-xl bg-white/15 border border-white/20">
+                    Hợp đồng chờ tiếp nhận: <strong>{salesInbox.pendingHandoversCount}</strong>
+                  </span>
+                )}
+                {salesInbox.acceptedHandoversWithoutProjectCount > 0 && (
+                  <span className="px-3 py-1 rounded-xl bg-emerald-500/25 border border-emerald-300/40 text-emerald-100">
+                    Hợp đồng sẵn sàng khởi tạo Dự án (AI): <strong>{salesInbox.acceptedHandoversWithoutProjectCount}</strong>
+                  </span>
+                )}
+                {salesInbox.pendingTechEstimateCrCount > 0 && (
+                  <span className="px-3 py-1 rounded-xl bg-amber-500/25 border border-amber-300/40 text-amber-100">
+                    Change Request chờ ước lượng ngày công: <strong>{salesInbox.pendingTechEstimateCrCount}</strong>
+                  </span>
+                )}
+                {salesInbox.approvedCrAwaitingSprintCount > 0 && (
+                  <span className="px-3 py-1 rounded-xl bg-sky-500/25 border border-sky-300/40 text-sky-100">
+                    CR khách đã duyệt chờ tạo Sprint: <strong>{salesInbox.approvedCrAwaitingSprintCount}</strong>
+                  </span>
+                )}
+              </div>
+
+              {readyHandovers.filter((h) => !h.linkedProjectId).length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
+                  {readyHandovers
+                    .filter((h) => !h.linkedProjectId)
+                    .slice(0, 4)
+                    .map((h) => (
+                      <div
+                        key={h.handoverId}
+                        className="rounded-xl bg-white/10 border border-white/20 px-3.5 py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold text-white truncate">
+                            {h.contractNumber} · {h.customerName}
+                          </p>
+                          <p className="text-[11px] text-blue-100/90 truncate">{h.opportunityTitle}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setProvisionHandover(h)}
+                          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold shadow-xs cursor-pointer"
+                        >
+                          <Sparkles size={13} />
+                          <span>Khởi tạo Dự án</span>
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          )}
+
         {/* Error Banner */}
         {errorMsg && (
           <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-800">
@@ -1649,7 +1754,9 @@ export default function TechProjectListPage() {
           onTasksUpdated={() => {
             api
               .get('/api/tech-hr/handoff-tasks', { params: { direction: 'INCOMING', status: 'OPEN' } })
-              .then((res) => setOpenHandoffCount((res.data?.data || []).length))
+              .then((res) =>
+                setOpenHandoffCount((res.data?.data || []).filter((t) => TECH_HR_TASK_TYPES.has(t.taskType)).length)
+              )
               .catch(() => {});
           }}
         />
@@ -1663,6 +1770,21 @@ export default function TechProjectListPage() {
           availableSkills={availableSkills}
           initialSkills={gapReqModalState.skills}
           initialReason={gapReqModalState.reason}
+        />
+
+        {/* Modal AI #1 Khởi tạo Dự án Công nghệ từ Hợp đồng Phòng Kinh doanh */}
+        <ProvisionProjectFromHandoverModal
+          isOpen={Boolean(provisionHandover)}
+          onClose={() => setProvisionHandover(null)}
+          handover={provisionHandover}
+          onProvisioned={async (created) => {
+            await loadAllData({ quiet: true });
+            loadSalesBridge();
+            if (created?.id) {
+              const basePath = location.pathname.split('?')[0].replace(/\/+$/, '');
+              navigate(`${basePath}/${created.id}`);
+            }
+          }}
         />
       </div>
     </MotionConfig>

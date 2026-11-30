@@ -7,10 +7,11 @@ let messageHandlers = {
   onNotification: null,
   onTechSync: null,
   onRecruitmentSync: null,
+  onSalesSync: null,
 };
 
-export function connectSocket(token, onNotification, onTechSync, onRecruitmentSync) {
-  messageHandlers = { onNotification, onTechSync, onRecruitmentSync };
+export function connectSocket(token, onNotification, onTechSync, onRecruitmentSync, onSalesSync) {
+  messageHandlers = { onNotification, onTechSync, onRecruitmentSync, onSalesSync };
 
   if (stompClient?.active && currentToken === token) {
     return stompClient;
@@ -58,6 +59,14 @@ export function connectSocket(token, onNotification, onTechSync, onRecruitmentSy
           console.error('Error parsing recruitment sync payload:', err);
         }
       });
+
+      client.subscribe(`/topic/sales-updates`, (message) => {
+        try {
+          messageHandlers.onSalesSync?.(JSON.parse(message.body));
+        } catch (err) {
+          console.error('Error parsing sales sync payload:', err);
+        }
+      });
     },
     onStompError: (frame) => {
       console.error('Broker reported error: ' + frame.headers['message']);
@@ -74,7 +83,7 @@ export function disconnectSocket() {
   const client = stompClient;
   stompClient = null;
   currentToken = null;
-  messageHandlers = { onNotification: null, onTechSync: null, onRecruitmentSync: null };
+  messageHandlers = { onNotification: null, onTechSync: null, onRecruitmentSync: null, onSalesSync: null };
   if (client) {
     client.deactivate();
   }

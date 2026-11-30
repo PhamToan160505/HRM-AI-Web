@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import api from '../../../services/api';
 import { useToast } from '../../../components/common/Toast';
-import { WORKLOG_TYPE_OPTIONS, formatDateVN } from '../techHelpers';
+import { WORKLOG_TYPE_OPTIONS, formatDateVN, isValidHttpUrl } from '../techHelpers';
 
 const getTodayStr = () => {
   const d = new Date();
@@ -28,18 +28,6 @@ const MAX_DAILY_HOURS = 16;
 const formatHoursCompact = (hours) => {
   const num = Math.round(Number(hours || 0) * 100) / 100;
   return `${Number.isInteger(num) ? num : Number(num.toFixed(2))}h`;
-};
-
-const isValidHttpUrl = (val) => {
-  const clean = String(val || '').trim();
-  if (!clean) return true;
-  if (!/^https?:\/\/\S+$/i.test(clean)) return false;
-  try {
-    const parsed = new URL(clean);
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
-  } catch {
-    return false;
-  }
 };
 
 const mapServerErrorToFieldErrors = (msg = '') => {
@@ -60,6 +48,7 @@ export default function WorklogModal({
   projects = [],
   existingWorklogs = [],
   initialProjectId = null,
+  initialPreset = null,
   initialData = null,
   onSuccess,
 }) {
@@ -79,6 +68,7 @@ export default function WorklogModal({
   const [formData, setFormData] = useState({
     projectId: '',
     milestoneId: '',
+    taskId: '',
     workDate: todayStr,
     hoursSpent: 4,
     workType: 'DEVELOPMENT',
@@ -98,6 +88,7 @@ export default function WorklogModal({
       setFormData({
         projectId: String(initialData.projectId || ''),
         milestoneId: initialData.milestoneId ? String(initialData.milestoneId) : '',
+        taskId: initialData.taskId ? String(initialData.taskId) : '',
         workDate: initialData.workDate || todayStr,
         hoursSpent: initialData.hoursSpent ?? 4,
         workType: initialData.workType || 'DEVELOPMENT',
@@ -106,7 +97,9 @@ export default function WorklogModal({
         referenceUrl: initialData.referenceUrl || '',
       });
     } else {
-      const targetProjId = initialProjectId
+      const targetProjId = initialPreset?.projectId
+        ? String(initialPreset.projectId)
+        : initialProjectId
         ? String(initialProjectId)
         : projects[0]?.id
         ? String(projects[0].id)
@@ -114,16 +107,17 @@ export default function WorklogModal({
       const matchedProj = projects.find((p) => String(p.id) === targetProjId);
       setFormData({
         projectId: targetProjId,
-        milestoneId: '',
+        milestoneId: initialPreset?.milestoneId ? String(initialPreset.milestoneId) : '',
+        taskId: initialPreset?.taskId ? String(initialPreset.taskId) : '',
         workDate: todayStr,
         hoursSpent: 4,
-        workType: 'DEVELOPMENT',
+        workType: initialPreset?.workType || 'DEVELOPMENT',
         isBillable: matchedProj ? matchedProj.projectType === 'CLIENT' : false,
         taskSummary: '',
-        referenceUrl: '',
+        referenceUrl: initialPreset?.referenceUrl || '',
       });
     }
-  }, [isOpen, initialData, initialProjectId, projects, todayStr]);
+  }, [isOpen, initialData, initialProjectId, initialPreset, projects, todayStr]);
 
   useEffect(() => {
     if (!isOpen || !formData.projectId) {
@@ -222,7 +216,8 @@ export default function WorklogModal({
 
     const cleanRefUrl = formData.referenceUrl.trim();
     if (cleanRefUrl && !isValidHttpUrl(cleanRefUrl)) {
-      errors.referenceUrl = 'Link Git Pull Request / Jira Task cần bắt đầu bằng http:// hoặc https:// (hoặc để trống).';
+      errors.referenceUrl =
+        'Link Git Pull Request / Jira Task phải là đường link hợp lệ bắt đầu bằng http:// hoặc https:// (VD: https://github.com/..., https://figma.com/...), hoặc để trống.';
     }
 
     return errors;
@@ -271,6 +266,7 @@ export default function WorklogModal({
       ...prev,
       projectId: projId,
       milestoneId: '',
+      taskId: '',
       isBillable: matched ? matched.projectType === 'CLIENT' : prev.isBillable,
     }));
   };
@@ -341,6 +337,7 @@ export default function WorklogModal({
         await api.post('/api/tech/worklogs', {
           projectId: Number(formData.projectId),
           milestoneId: formData.milestoneId ? Number(formData.milestoneId) : null,
+          taskId: formData.taskId ? Number(formData.taskId) : null,
           workDate: formData.workDate,
           hoursSpent: hrs,
           workType: formData.workType,
@@ -409,6 +406,21 @@ export default function WorklogModal({
         {/* Form Body & Pinned Footer */}
         <form noValidate onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col">
           <div ref={formBodyRef} className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4">
+            {!isEditing && initialPreset?.taskTitle && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-blue-50/80 border border-blue-200/80 text-blue-900 text-xs flex items-start gap-2">
+                <CheckCircle2 size={14} className="shrink-0 mt-0.5 text-blue-600" />
+                <div className="min-w-0 leading-relaxed">
+                  <span className="font-bold">
+                    {initialPreset.sprintCode ? `[${initialPreset.sprintCode}] ` : ''}
+                    {initialPreset.taskTitle}
+                  </span>
+                  <span className="text-blue-700">
+                    {' '}— Đã tự động điền Dự án, Mốc tiến độ và Loại công việc theo Task đang làm (bạn vẫn có thể điều chỉnh nếu cần).
+                  </span>
+                </div>
+              </div>
+            )}
+
             {isEditing && initialData?.approvalStatus === 'REJECTED' && (
               <div className="p-3 rounded-xl bg-orange-50 border border-orange-200 text-orange-900 text-xs flex items-start gap-2">
                 <AlertTriangle size={15} className="shrink-0 mt-0.5 text-orange-600" />
@@ -491,8 +503,16 @@ export default function WorklogModal({
                   disabled={loadingMilestones}
                   value={formData.milestoneId}
                   onChange={(e) => {
+                    const nextMsId = e.target.value;
                     clearServerFieldError('milestoneId');
-                    setFormData((p) => ({ ...p, milestoneId: e.target.value }));
+                    setFormData((p) => ({
+                      ...p,
+                      milestoneId: nextMsId,
+                      taskId:
+                        initialPreset?.milestoneId && String(initialPreset.milestoneId) === String(nextMsId)
+                          ? String(initialPreset.taskId || '')
+                          : '',
+                    }));
                   }}
                   aria-invalid={Boolean(visibleFieldErrors.milestoneId)}
                   className={`w-full px-3 py-2.5 text-xs font-medium text-slate-700 rounded-xl outline-none border transition cursor-pointer ${
@@ -504,6 +524,11 @@ export default function WorklogModal({
                   <option value="">
                     {loadingMilestones ? 'Đang tải mốc...' : '-- Chung cho toàn dự án --'}
                   </option>
+                  {formData.milestoneId &&
+                    !milestones.some((m) => String(m.id) === String(formData.milestoneId)) &&
+                    initialPreset?.milestoneTitle && (
+                      <option value={String(formData.milestoneId)}>{initialPreset.milestoneTitle}</option>
+                    )}
                   {milestones.map((m) => (
                     <option key={m.id} value={String(m.id)}>
                       {m.title} ({m.completionPercent}%)
@@ -704,16 +729,17 @@ export default function WorklogModal({
                   <span>{visibleFieldErrors.referenceUrl}</span>
                 </p>
               )}
-              {(formData.workType === 'DEVELOPMENT' || formData.workType === 'BUG_FIX') &&
-                Number(formData.hoursSpent) >= 2 &&
-                !formData.referenceUrl.trim() && (
-                  <p className="text-[11px] text-orange-700 bg-orange-50/80 border border-orange-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5 leading-relaxed">
-                    <AlertTriangle size={12} className="shrink-0 mt-0.5 text-orange-600" />
-                    <span>
-                      Khuyến nghị: Công việc Phát triển / Sửa lỗi từ 2h trở lên nên đính kèm link PR hoặc Jira Task để quản lý đối chiếu nhanh hơn.
-                    </span>
-                  </p>
-                )}
+              {!formData.referenceUrl.trim() && (
+                <p className="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5 leading-relaxed">
+                  <AlertTriangle size={12} className="shrink-0 mt-0.5 text-amber-600" />
+                  <span>
+                    {(formData.workType === 'DEVELOPMENT' || formData.workType === 'BUG_FIX') &&
+                    Number(formData.hoursSpent) >= 2
+                      ? 'Cảnh báo: Công việc Phát triển / Sửa lỗi từ 2h trở lên nên đính kèm đường link PR hoặc Jira Task để quản lý đối chiếu nhanh hơn (nếu đã nhập phải đúng định dạng link http(s)://).'
+                      : 'Cảnh báo: Bạn đang để trống đường link minh chứng (PR / Jira / Figma / Tài liệu). Bạn vẫn có thể gửi, nhưng nên đính kèm đường link hợp lệ (http(s)://...) để Quản lý dễ đối chiếu.'}
+                  </span>
+                </p>
+              )}
             </div>
           </div>
 

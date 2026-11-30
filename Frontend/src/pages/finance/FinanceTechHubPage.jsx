@@ -31,6 +31,7 @@ import {
   formatVndInput,
   parseVndInput,
 } from '../tech/techHelpers';
+import ProjectMarginReportCard from '../tech/components/ProjectMarginReportCard';
 
 const COST_STATUS_META = {
   SUBMITTED: { label: 'Chờ Tài chính xác nhận', badge: 'bg-amber-50 text-amber-800 border-amber-200' },
@@ -660,6 +661,9 @@ export default function FinanceTechHubPage() {
                   )}
                 </>
               )}
+
+              {/* Module S5 (B-10): Báo cáo Biên Lợi nhuận 3 bên Kinh doanh <-> Công nghệ <-> Tài chính */}
+              {(isFinance || isCeoOrAdmin) && <ProjectMarginReportCard />}
             </div>
           ) : activeTab === 'compensation' ? (
             /* ── TAB 2: COMPENSATION SYNC ───────────────────────────────── */

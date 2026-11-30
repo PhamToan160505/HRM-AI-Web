@@ -28,6 +28,7 @@ import CeoProjectDetailModal from './CeoProjectDetailModal';
 import CeoTechProfileModal from './CeoTechProfileModal';
 import TechReviewDetailModal from '../components/TechReviewDetailModal';
 import CrossDeptHandoffPanel from '../components/CrossDeptHandoffPanel';
+import ProjectMarginReportCard from '../components/ProjectMarginReportCard';
 import { PROJECT_STATUS_CONFIG, computeTimelineHealth, getCurrentMonthStr } from './ceoTechHelpers';
 import {
   isMatchingLiveNotificationNavToken,
@@ -1047,14 +1048,17 @@ export default function CeoTechProjectsPage() {
                 transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
               >
                 {activeTab === 'projects' && (
-                  <CeoPortfolioTab
-                    projects={projects}
-                    statusFilter={projectStatusFilter}
-                    onChangeStatusFilter={setProjectStatusFilter}
-                    onSelectProject={handleSelectProject}
-                    expiringCerts={expiringCerts}
-                    onInspectEngineer={handleInspectEngineer}
-                  />
+                  <div className="space-y-6">
+                    <CeoPortfolioTab
+                      projects={projects}
+                      statusFilter={projectStatusFilter}
+                      onChangeStatusFilter={setProjectStatusFilter}
+                      onSelectProject={handleSelectProject}
+                      expiringCerts={expiringCerts}
+                      onInspectEngineer={handleInspectEngineer}
+                    />
+                    <ProjectMarginReportCard />
+                  </div>
                 )}
 
                 {activeTab === 'bench' && (

@@ -29,6 +29,7 @@ import {
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../components/common/Toast';
+import useRealtimeSync from '../../hooks/useRealtimeSync';
 import MilestoneFormModal from './components/MilestoneFormModal';
 import MilestoneDodModal from './components/MilestoneDodModal';
 import ProjectArchitectureDocsPanel from './components/ProjectArchitectureDocsPanel';
@@ -39,6 +40,8 @@ import StaffingModal from './components/StaffingModal';
 import TechProfileModal from './components/TechProfileModal';
 import ProjectHiringStatusCard from './components/ProjectHiringStatusCard';
 import TechGapRequisitionModal from './components/TechGapRequisitionModal';
+import ProjectSprintsBoard from './components/ProjectSprintsBoard';
+import ProjectSalesCommercialCard from './components/ProjectSalesCommercialCard';
 import {
   PROJECT_STATUS_CONFIG,
   PROJECT_ROLE_LABELS,
@@ -47,6 +50,7 @@ import {
   formatDateTimeVN,
   formatHours,
   computeTimelineHealth,
+  isTechDepartment,
 } from './techHelpers';
 
 export default function TechProjectDetailPage() {
@@ -73,18 +77,20 @@ export default function TechProjectDetailPage() {
   const [activeDodMilestone, setActiveDodMilestone] = useState(null);
   const [isHiringModalOpen, setIsHiringModalOpen] = useState(false);
   const [hiringRefreshKey, setHiringRefreshKey] = useState(0);
+  const [sprintRefreshKey, setSprintRefreshKey] = useState(0);
+  const [openCrSprints, setOpenCrSprints] = useState([]);
   const [availableSkills, setAvailableSkills] = useState([]);
 
   useEffect(() => {
     api.get('/api/tech/skills').then((r) => setAvailableSkills(r.data?.data || [])).catch(() => {});
   }, []);
 
-  // Role permissions
+  // Role + Department permissions (chặn tuyệt đối trưởng phòng/giám đốc phòng ban khác)
   const isCeo = user?.role === 'ceo';
+  const isTechDept = isTechDepartment(user?.tenPhong);
   const canManage =
-    user?.role === 'truong_phong' ||
-    user?.role === 'giam_doc_phong_ban' ||
-    user?.role === 'admin';
+    user?.role === 'admin' ||
+    (isTechDept && (user?.role === 'truong_phong' || user?.role === 'giam_doc_phong_ban'));
   const canAnalyzeHealth = isCeo || canManage;
 
   const handleBack = () => {
@@ -146,6 +152,18 @@ export default function TechProjectDetailPage() {
     fetchProjectData();
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, [fetchProjectData]);
+
+  useRealtimeSync(() => fetchProjectData(true), {
+    events: ['hrm:tech-sync', 'hrm:notification'],
+    paused: Boolean(
+      isEditOpen ||
+        isStaffingOpen ||
+        isMilestoneFormOpen ||
+        activeDodMilestone ||
+        isHiringModalOpen ||
+        deleteMilestoneTarget
+    ),
+  });
 
   const handleInspectEngineer = async (userId) => {
     try {
@@ -258,6 +276,11 @@ export default function TechProjectDetailPage() {
 
   const members = projectData.members || [];
   const activeMembers = members.filter((m) => m.isActive);
+  const currentUid = user?.userId ?? user?.id;
+  const isCurrentUserTechLead = activeMembers.some(
+    (m) => currentUid != null && String(m.userId) === String(currentUid) && m.projectRole === 'TECH_LEAD'
+  );
+  const canManageAgile = canManage || isCurrentUserTechLead;
   const formerMembers = members.filter((m) => !m.isActive);
   const overloadedMembers = activeMembers.filter(
     (m) => m.isOverloaded || (m.totalCurrentAllocation && m.totalCurrentAllocation > 100)
@@ -519,6 +542,38 @@ export default function TechProjectDetailPage() {
           )}
         </div>
       </div>
+
+      {/* Liên kết Phòng Kinh doanh <-> Phòng Công nghệ: Hồ sơ Hợp đồng & Change Requests */}
+      {projectData.salesContractId && (
+        <ProjectSalesCommercialCard
+          projectId={projectData.id}
+          canManageAgile={canManageAgile}
+          openCrSprints={openCrSprints}
+          refreshKey={sprintRefreshKey}
+          onCrUpdated={() => {
+            setSprintRefreshKey((k) => k + 1);
+            fetchProjectData(true);
+          }}
+        />
+      )}
+
+      {/* Lộ trình Agile Scrum: Sprints -> Milestones -> Tasks + AI #2 + Quality Gate 4 bước */}
+      <ProjectSprintsBoard
+        projectId={projectData.id}
+        activeMembers={activeMembers}
+        refreshKey={sprintRefreshKey}
+        onOpenDod={(ms) => setActiveDodMilestone(ms)}
+        onBoardLoaded={(b) => {
+          const list = (b?.sprints || []).filter(
+            (s) => s.sprintType === 'CHANGE_REQUEST' && ['PLANNED', 'IN_PROGRESS'].includes(s.status)
+          );
+          setOpenCrSprints(list);
+        }}
+        onBoardChanged={() => {
+          setSprintRefreshKey((k) => k + 1);
+          fetchProjectData(true);
+        }}
+      />
 
       {/* Mốc Tiến độ & Bàn giao (Milestones) */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 space-y-4">
@@ -1114,14 +1169,17 @@ export default function TechProjectDetailPage() {
           document.body
         )}
 
-      {/* DoD Checklist Modal */}
+      {/* DoD Checklist Modal — mở quyền quản lý DoD cho cả Quản lý Phòng CN & Tech Lead dự án */}
       <MilestoneDodModal
         isOpen={Boolean(activeDodMilestone)}
         onClose={() => setActiveDodMilestone(null)}
         projectId={projectData?.id}
         milestone={activeDodMilestone}
-        canManage={canManage}
-        onDodUpdated={() => fetchProjectData(true)}
+        canManage={canManageAgile}
+        onDodUpdated={() => {
+          fetchProjectData(true);
+          setSprintRefreshKey((k) => k + 1);
+        }}
       />
 
       {/* Project Form Modal (Edit) */}
@@ -1144,8 +1202,8 @@ export default function TechProjectDetailPage() {
           onClose={() => setIsStaffingOpen(false)}
           project={projectData}
           onSuccess={async () => {
-            setIsStaffingOpen(false);
             await fetchProjectData(true);
+            setSprintRefreshKey((k) => k + 1);
           }}
         />
       )}

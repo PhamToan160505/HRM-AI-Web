@@ -26,16 +26,35 @@ export function QuoteRoutingDetail({ detail }) {
   const quote = detail.quotation;
   let snapshot;
   try { snapshot = typeof quote.policy_snapshot === 'string' ? JSON.parse(quote.policy_snapshot) : quote.policy_snapshot; } catch { snapshot = null; }
+  const formatRouting = (q) => {
+    let text = q.routing_reasons || 'Bản nháp sẽ được kiểm tra khi trình hoặc gửi trực tiếp theo giá chuẩn.';
+    if (q.technical_status === 'APPROVED') {
+      text = text.replace(
+        'Cần Phòng Công nghệ thẩm định phạm vi, công sức, tiến độ và nguồn lực',
+        'Đã qua Phòng Công nghệ thẩm định (Khả thi)'
+      );
+    } else if (q.technical_status === 'RETURNED') {
+      text = text.replace(
+        'Cần Phòng Công nghệ thẩm định phạm vi, công sức, tiến độ và nguồn lực',
+        'Phòng Công nghệ đã trả về báo giá'
+      );
+    }
+    text = text.replace(/(\d+(?:\.\d+)?)\s*VND/g, (_, num) => `${Math.round(Number(num)).toLocaleString('vi-VN')} VNĐ`);
+    text = text.replace(/(\d+(?:\.\d+)?)%/g, (_, num) => `${Number(Number(num).toFixed(2))}%`);
+    return text;
+  };
   return <div className="space-y-3 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
     <p className="font-semibold">Tuyến xử lý · {approvalLabels[quote.approval_level] || 'Chưa xác định'}</p>
-    <p>{quote.routing_reasons || 'Bản nháp sẽ được kiểm tra khi trình hoặc gửi trực tiếp theo giá chuẩn.'}</p>
+    <p>{formatRouting(quote)}</p>
     {quote.approval_level === 'STANDARD' && <p>Hệ thống xác nhận đủ điều kiện theo chính sách; không có người tự phê duyệt.</p>}
     {quote.pricing_policy_id && <p>Áp dụng chính sách #{quote.pricing_policy_id}. Hạn mức tại thời điểm trình: chuẩn {money(snapshot?.standard_max)} · Trưởng phòng {money(snapshot?.manager_max)} / {snapshot?.manager_discount}% · Giám đốc {money(snapshot?.director_max)} / {snapshot?.director_discount}%.</p>}
     {quote.exception_note && <p className="whitespace-pre-wrap">Giải trình · {quote.exception_note}</p>}
-    {detail.reviews?.map(review => <div key={review.id} className="space-y-1 border-t border-blue-200 pt-3">
-      <p className="font-semibold">Phòng Công nghệ · {review.reviewer_name} · {review.approved ? 'Khả thi' : 'Trả về'} · {review.effort_days} ngày công</p>
-      <p>{review.feasibility}</p><p>Tiến độ · {review.delivery_plan}</p><p>Nguồn lực · {review.resource_needs}</p>
-      {review.requires_executive && <p>Cần CEO quyết định nguồn lực / chi phí.</p>}
+    {detail.reviews?.map(review => <div key={review.id} className="space-y-1.5 rounded-lg border border-emerald-200 bg-white p-3 text-slate-800">
+      <p className="font-bold text-emerald-900">Kết quả Thẩm định Phòng Công nghệ · {review.reviewer_name} · {review.approved ? 'Khả thi' : 'Trả về'} · {review.effort_days} ngày công</p>
+      <p className="whitespace-pre-wrap"><b>Đánh giá khả thi:</b> {review.feasibility}</p>
+      <p className="whitespace-pre-wrap"><b>Tiến độ &amp; điều kiện triển khai:</b> {review.delivery_plan}</p>
+      <p className="whitespace-pre-wrap"><b>Nhân sự, công nghệ &amp; chi phí:</b> {review.resource_needs}</p>
+      {review.requires_executive && <p className="font-semibold text-amber-800">Cần CEO quyết định nguồn lực / chi phí.</p>}
     </div>)}
   </div>;
 }

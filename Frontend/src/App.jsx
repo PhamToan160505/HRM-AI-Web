@@ -10,6 +10,7 @@ import AppLayout from './components/layout/AppLayout';
 
 // Route guard
 import RequireRole from './components/common/RequireRole';
+import RequireTechDepartment from './components/common/RequireTechDepartment';
 
 // Pages
 import LoginPage from './pages/public/LoginPage';
@@ -161,8 +162,8 @@ export default function App() {
             <Route index element={<Navigate to="dashboard" replace />} />
             <Route path="dashboard" element={<DirectorDashboardPage />} />
             <Route path="sales" element={<SalesRoute />} />
-            <Route path="tech-projects" element={<TechProjectListPage />} />
-            <Route path="tech-projects/:id" element={<TechProjectDetailPage />} />
+            <Route path="tech-projects" element={<RequireTechDepartment><TechProjectListPage /></RequireTechDepartment>} />
+            <Route path="tech-projects/:id" element={<RequireTechDepartment><TechProjectDetailPage /></RequireTechDepartment>} />
             <Route path="employees" element={<EmployeeListPage />} />
             <Route path="lifecycle" element={<EmployeeLifecyclePage />} />
             <Route path="recruitment" element={<RecruitmentLayout />}>
@@ -208,8 +209,8 @@ export default function App() {
             <Route index element={<Navigate to="dashboard" replace />} />
             <Route path="dashboard" element={<ManagerDashboardPage />} />
             <Route path="sales" element={<SalesRoute />} />
-            <Route path="tech-projects" element={<TechProjectListPage />} />
-            <Route path="tech-projects/:id" element={<TechProjectDetailPage />} />
+            <Route path="tech-projects" element={<RequireTechDepartment><TechProjectListPage /></RequireTechDepartment>} />
+            <Route path="tech-projects/:id" element={<RequireTechDepartment><TechProjectDetailPage /></RequireTechDepartment>} />
             <Route path="employees" element={<EmployeeListPage />} />
             <Route path="lifecycle" element={<EmployeeLifecyclePage />} />
             <Route path="attendance" element={<ManagerAttendancePage />} />
@@ -263,8 +264,8 @@ export default function App() {
             <Route path="attendance" element={<EmployeeAttendancePage />} />
             <Route path="requests" element={<MyRequestsPage />} />
             <Route path="payroll" element={<PayrollViewPage />} />
-            <Route path="my-projects" element={<MyTechProjectsPage />} />
-            <Route path="my-projects/:id" element={<TechProjectDetailPage />} />
+            <Route path="my-projects" element={<RequireTechDepartment><MyTechProjectsPage /></RequireTechDepartment>} />
+            <Route path="my-projects/:id" element={<RequireTechDepartment><TechProjectDetailPage /></RequireTechDepartment>} />
             {/* Kế toán viên phòng Tài chính - Kế toán (role nhân viên) */}
             <Route path="finance-payroll" element={<PayrollPage />} />
             <Route path="finance-tech" element={<FinanceTechHubPage />} />

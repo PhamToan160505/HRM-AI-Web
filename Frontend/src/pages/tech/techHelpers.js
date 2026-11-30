@@ -344,6 +344,93 @@ export const WORKLOG_TYPE_OPTIONS = Object.entries(WORKLOG_TYPE_CONFIG).map(([va
   shortLabel: cfg.shortLabel,
 }));
 
+/**
+ * Suy luận Loại công việc kỹ thuật (WorklogType) phù hợp nhất từ thông tin Task Sprint đang làm.
+ * Ưu tiên tiêu đề Task -> vai trò yêu cầu -> mô tả Task, mặc định DEVELOPMENT.
+ */
+export const inferWorklogTypeFromTask = (task) => {
+  if (!task) return 'DEVELOPMENT';
+  const title = String(task.title || '').toLowerCase();
+  const desc = String(task.description || '').toLowerCase();
+  const role = String(task.requiredRole || '').toUpperCase();
+
+  const isBugFix = (txt) =>
+    /\b(bug|fix|hotfix|debug|rework|patch)\b|sửa lỗi|khắc phục lỗi|vá lỗi|xử lý lỗi|chỉnh sửa lỗi|fix lỗi/i.test(txt);
+  const isTesting = (txt) =>
+    /\b(qa|uat|e2e|junit|jest|vitest|pytest|playwright|selenium|cypress|postman|unit\s*test|integration\s*test|automation\s*test|test\s*case|testing)\b|kiểm thử|kiểm định|chạy test|viết test|kịch bản test/i.test(
+      txt
+    );
+  const isDeployment = (txt) =>
+    /\b(ci\/cd|cicd|docker|kubernetes|k8s|deploy|deployment|staging|production|go-?live|nginx|ssl|cloud|aws|azure|gcp|terraform|jenkins|github\s*actions|devops)\b|triển khai hạ tầng|triển khai môi trường|triển khai production|cấu hình môi trường|cấu hình server|môi trường staging|backup/i.test(
+      txt
+    );
+  const isCodeReview = (txt) =>
+    /\b(code\s*review|pr\s*review|review\s*code|audit\s*code|refactor|mentoring)\b|review mã nguồn|rà soát mã nguồn|đánh giá mã nguồn|thẩm định code|hỗ trợ kỹ thuật/i.test(
+      txt
+    );
+  const isMeeting = (txt) =>
+    /\b(meeting|planning|kick-?off|standup|retrospective|sprint\s*review|workshop|training)\b|họp kỹ thuật|họp dự án|đào tạo người dùng|đào tạo vận hành|bàn giao & đào tạo|hướng dẫn sử dụng/i.test(
+      txt
+    );
+  const isArchitecture = (txt) =>
+    /\b(architecture|erd|schema|database|db|sql|mysql|postgres|postgresql|mongodb|flyway|liquibase|migration|figma|wireframe|prototype|ui\/ux|ux\/ui|system\s*design|layered)\b|thiết kế|kiến trúc|cơ sở dữ liệu|csdl|mô hình dữ liệu|khởi tạo kiến trúc/i.test(
+      txt
+    );
+  const isFeatureDevTitle = (txt) =>
+    /\b(api|crud|sso|oauth|rbac|cms|frontend|backend|react|spring|component|endpoint|screen|page|form|dashboard)\b|tích hợp|xây dựng|phát triển|khởi tạo khung|lập trình|chức năng|giao diện đăng nhập|phân quyền/i.test(
+      txt
+    );
+
+  // 1. Khớp trực tiếp theo Tiêu đề Task (độ tin cậy cao nhất)
+  if (isBugFix(title)) return 'BUG_FIX';
+  if (isTesting(title)) return 'TESTING_QA';
+  if (isDeployment(title)) return 'DEPLOYMENT';
+  if (isCodeReview(title)) return 'CODE_REVIEW';
+  if (isMeeting(title)) return 'MEETING';
+  if (isArchitecture(title)) return 'ARCHITECTURE';
+
+  // 2. Khớp theo Vai trò chuyên môn của Task
+  if (role === 'QA_TESTER') return 'TESTING_QA';
+  if (role === 'DEVOPS') return 'DEPLOYMENT';
+  if (role === 'UI_UX_DESIGNER') return 'ARCHITECTURE';
+
+  // 3. Nếu tiêu đề đã rõ là lập trình/tích hợp tính năng -> DEVELOPMENT (không bị nhiễu bởi từ khóa phụ trong mô tả)
+  if (isFeatureDevTitle(title)) return 'DEVELOPMENT';
+
+  // 4. Suy luận bổ sung từ mô tả Task khi tiêu đề còn chung chung
+  if (isBugFix(desc)) return 'BUG_FIX';
+  if (isTesting(desc)) return 'TESTING_QA';
+  if (isDeployment(desc)) return 'DEPLOYMENT';
+  if (isCodeReview(desc)) return 'CODE_REVIEW';
+  if (isMeeting(desc)) return 'MEETING';
+  if (isArchitecture(desc)) return 'ARCHITECTURE';
+
+  return 'DEVELOPMENT';
+};
+
+/**
+ * Kiểm tra đường link http:// hoặc https:// hợp lệ (tùy chọn: cho phép để trống).
+ * Chỉ chấp nhận đường link có giao thức http(s):// và tên miền hợp lệ (VD: github.com, figma.com, jira.company.vn), localhost hoặc IPv4.
+ */
+export const isValidHttpUrl = (val) => {
+  const clean = String(val || '').trim();
+  if (!clean) return true;
+  if (!/^https?:\/\/\S+$/i.test(clean)) return false;
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = (parsed.hostname || '').toLowerCase();
+    if (!host) return false;
+    if (host === 'localhost') return true;
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+      return host.split('.').every((oct) => Number(oct) >= 0 && Number(oct) <= 255);
+    }
+    return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(host);
+  } catch {
+    return false;
+  }
+};
+
 export const WORKLOG_STATUS_CONFIG = {
   PENDING: {
     label: 'Chờ thẩm định',
@@ -693,5 +780,27 @@ export const getCertExpiryInfo = (cert) => {
     label: 'Còn hiệu lực',
   };
 };
+
+/**
+ * Kiểm tra người dùng có thuộc Phòng Công nghệ / Kỹ thuật hay không.
+ * Dùng đồng bộ cho route guard, sidebar và phân quyền thao tác trên UI.
+ */
+export const isTechDepartment = (tenPhong) => {
+  if (!tenPhong) return false;
+  const lower = String(tenPhong).trim().toLowerCase();
+  const ascii = lower
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+  return (
+    lower.includes('công nghệ') ||
+    lower.includes('kỹ thuật') ||
+    ascii.includes('cong nghe') ||
+    ascii.includes('ky thuat') ||
+    ascii === 'tech' ||
+    ascii === 'it'
+  );
+};
+
 
 

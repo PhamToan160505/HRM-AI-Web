@@ -31,6 +31,7 @@ import {
   Star,
   Video,
   Briefcase,
+  CheckSquare,
 } from 'lucide-react';
 import { MotionConfig, motion, AnimatePresence } from 'framer-motion';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from 'recharts';
@@ -39,6 +40,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../components/common/Toast';
 import MyTechProfileTab from './components/MyTechProfileTab';
 import MyPerformanceCareerTab from './components/MyPerformanceCareerTab';
+import MySprintTasksTab from './components/MySprintTasksTab';
 import ProjectDetailModal from './components/ProjectDetailModal';
 import WorklogModal from './components/WorklogModal';
 import SelfReviewModal from './components/SelfReviewModal';
@@ -52,6 +54,7 @@ import {
   PROJECT_ROLE_LABELS,
   WORKLOG_TYPE_CONFIG,
   WORKLOG_STATUS_CONFIG,
+  inferWorklogTypeFromTask,
   formatDateVN,
   formatHours,
   getCurrentMonthStr,
@@ -80,7 +83,7 @@ function WorkloadDonutTooltip({ active, payload }) {
   );
 }
 
-const VALID_TABS = ['projects', 'timesheet', 'profile', 'reviews'];
+const VALID_TABS = ['projects', 'tasks', 'timesheet', 'profile', 'reviews'];
 
 export default function MyTechProjectsPage() {
   const { user } = useAuth();
@@ -111,6 +114,7 @@ export default function MyTechProjectsPage() {
   const [availableSkills, setAvailableSkills] = useState([]);
   const [myMentorshipPrograms, setMyMentorshipPrograms] = useState([]);
   const [myTechInterviews, setMyTechInterviews] = useState([]);
+  const [myTasksSummary, setMyTasksSummary] = useState({ open: 0, total: 0 });
   const [interviewActionBusyId, setInterviewActionBusyId] = useState(null);
   const [interviewFeedbackTarget, setInterviewFeedbackTarget] = useState(null);
   const [interviewFeedbackForm, setInterviewFeedbackForm] = useState({ score: '80', recommendation: 'PASS', comments: '' });
@@ -140,7 +144,9 @@ export default function MyTechProjectsPage() {
   // Worklog Modal & Filters state
   const [isWorklogModalOpen, setIsWorklogModalOpen] = useState(false);
   const [worklogInitialProjectId, setWorklogInitialProjectId] = useState(null);
+  const [worklogInitialPreset, setWorklogInitialPreset] = useState(null);
   const [editingWorklog, setEditingWorklog] = useState(null);
+  const [tasksRefreshSignal, setTasksRefreshSignal] = useState(0);
   const [wlProjectFilter, setWlProjectFilter] = useState('');
   const [wlStatusFilter, setWlStatusFilter] = useState('');
   const [wlMonthOnly, setWlMonthOnly] = useState(true);
@@ -154,7 +160,7 @@ export default function MyTechProjectsPage() {
       if (!quiet) setErrorMsg('');
 
       const activeMonth = selectedMonthRef.current || getCurrentMonthStr();
-      const [projRes, profRes, wlRes, perfRes, skillsRes, mentorRes, interviewsRes] = await Promise.all([
+      const [projRes, profRes, wlRes, perfRes, skillsRes, mentorRes, interviewsRes, myTasksRes] = await Promise.all([
         api.get('/api/tech/projects/my-projects'),
         api.get('/api/tech/skills/my-profile'),
         api.get('/api/tech/worklogs/my', { params: { month: activeMonth } }),
@@ -162,6 +168,7 @@ export default function MyTechProjectsPage() {
         api.get('/api/tech/skills'),
         api.get('/api/tech/mentorship/my-programs').catch(() => ({ data: { data: [] } })),
         api.get('/api/tech-hr/my-interviews').catch(() => ({ data: { data: [] } })),
+        api.get('/api/tech-sales/my-tasks').catch(() => ({ data: { data: [] } })),
       ]);
 
       const freshProjects = projRes.data?.data || [];
@@ -175,6 +182,8 @@ export default function MyTechProjectsPage() {
       setAvailableSkills(skillsRes.data?.data || []);
       setMyMentorshipPrograms(mentorRes.data?.data || []);
       setMyTechInterviews(interviewsRes.data?.data || []);
+      const taskList = myTasksRes.data?.data || [];
+      setMyTasksSummary({ open: taskList.filter((t) => t.status !== 'DONE').length, total: taskList.length });
       setLastUpdated(new Date());
       lastFetchTimeRef.current = Date.now();
     } catch (err) {
@@ -434,6 +443,7 @@ export default function MyTechProjectsPage() {
       await api.delete(`/api/tech/worklogs/${deleteWorklogTarget.id}`);
       toastRef.current?.show('Đã xóa', 'Đã xóa bản ghi nhật ký giờ công', 'success');
       setDeleteWorklogTarget(null);
+      setTasksRefreshSignal((s) => s + 1);
       await loadAllData({ quiet: true });
     } catch (err) {
       toastRef.current?.show('Thất bại', err.response?.data?.message || 'Không thể xóa nhật ký giờ công', 'error');
@@ -643,6 +653,13 @@ export default function MyTechProjectsPage() {
       label: 'Dự án đang tham gia',
       count: projects.length,
       icon: FolderGit2,
+    },
+    {
+      id: 'tasks',
+      label: 'Nhiệm vụ Sprint',
+      count: myTasksSummary.total,
+      pendingCount: myTasksSummary.open,
+      icon: CheckSquare,
     },
     {
       id: 'timesheet',
@@ -991,9 +1008,9 @@ export default function MyTechProjectsPage() {
                               ? 'bg-orange-500 text-white'
                               : 'bg-orange-50 text-orange-700 border border-orange-200'
                           }`}
-                          title="Phiếu đánh giá kỳ mới đang chờ bạn tự đánh giá"
+                          title={tab.id === 'tasks' ? 'Nhiệm vụ Sprint chưa hoàn tất' : 'Phiếu đánh giá kỳ mới đang chờ bạn tự đánh giá'}
                         >
-                          {tab.pendingCount} cần nộp
+                          {tab.id === 'tasks' ? `${tab.pendingCount} đang mở` : `${tab.pendingCount} cần nộp`}
                         </span>
                       )}
                     </span>
@@ -1595,6 +1612,7 @@ export default function MyTechProjectsPage() {
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       setEditingWorklog(null);
+                                      setWorklogInitialPreset(null);
                                       setWorklogInitialProjectId(project.id);
                                       setIsWorklogModalOpen(true);
                                     }}
@@ -1678,6 +1696,7 @@ export default function MyTechProjectsPage() {
                         disabled={projects.length === 0}
                         onClick={() => {
                           setEditingWorklog(null);
+                          setWorklogInitialPreset(null);
                           setWorklogInitialProjectId(projects[0]?.id || null);
                           setIsWorklogModalOpen(true);
                         }}
@@ -1892,6 +1911,7 @@ export default function MyTechProjectsPage() {
                                             type="button"
                                             onClick={() => {
                                               setEditingWorklog(w);
+                                              setWorklogInitialPreset(null);
                                               setWorklogInitialProjectId(w.projectId);
                                               setIsWorklogModalOpen(true);
                                             }}
@@ -1920,6 +1940,32 @@ export default function MyTechProjectsPage() {
                       )}
                     </div>
                   </div>
+                )}
+
+                {activeTab === 'tasks' && (
+                  <MySprintTasksTab
+                    refreshSignal={tasksRefreshSignal}
+                    onTasksCountChange={(open, total) =>
+                      setMyTasksSummary((prev) =>
+                        prev.open === open && prev.total === total ? prev : { open, total }
+                      )
+                    }
+                    onQuickWorklog={(task) => {
+                      setEditingWorklog(null);
+                      setWorklogInitialProjectId(task.projectId);
+                      setWorklogInitialPreset({
+                        projectId: task.projectId,
+                        milestoneId: task.milestoneId || null,
+                        milestoneTitle: task.milestoneTitle || '',
+                        taskId: task.id || null,
+                        workType: inferWorklogTypeFromTask(task),
+                        taskTitle: task.title || '',
+                        sprintCode: task.sprintCode || '',
+                        referenceUrl: task.deliverableUrl || '',
+                      });
+                      setIsWorklogModalOpen(true);
+                    }}
+                  />
                 )}
 
                 {activeTab === 'profile' && (
@@ -1984,12 +2030,17 @@ export default function MyTechProjectsPage() {
             setIsWorklogModalOpen(false);
             setEditingWorklog(null);
             setWorklogInitialProjectId(null);
+            setWorklogInitialPreset(null);
           }}
           projects={projects}
           existingWorklogs={worklogSummary?.worklogs || []}
           initialProjectId={worklogInitialProjectId}
+          initialPreset={worklogInitialPreset}
           initialData={editingWorklog}
-          onSuccess={() => loadAllData({ quiet: true })}
+          onSuccess={async () => {
+            setTasksRefreshSignal((s) => s + 1);
+            await loadAllData({ quiet: true });
+          }}
         />
 
         {/* Modal Xem Chi tiết Chương trình Kèm cặp 1-1 */}

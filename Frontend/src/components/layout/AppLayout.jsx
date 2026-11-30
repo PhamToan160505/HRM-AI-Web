@@ -31,6 +31,7 @@ import ChangePasswordModal from '../common/ChangePasswordModal';
 import api from '../../services/api';
 import ChatWidget from '../chat/ChatWidget';
 import { departmentKind, roleBase } from '../../pages/sales/salesUtils';
+import { isTechDepartment } from '../../pages/tech/techHelpers';
 
 // Tạm nhận diện phòng Tài chính - Kế toán theo tên (backend cũng làm vậy qua FinanceAccess).
 // Backend mới là nơi kiểm tra quyền thật sự; ở đây chỉ để hiện menu.
@@ -165,7 +166,14 @@ function SidebarContent({ role, tenPhong, onClose, hasUnreadChat }) {
             : employeeNav;
 
   const salesDepartment = departmentKind(tenPhong);
-  if (role === 'ceo' || (role !== 'admin' && salesDepartment !== 'OTHER')) {
+  const isTechForSales = isTechDepartment(tenPhong);
+  const canAccessSalesMenu =
+    role === 'ceo' ||
+    (role !== 'admin' && (
+      salesDepartment === 'SALES' ||
+      (salesDepartment === 'RECEIVER' && (!isTechForSales || role === 'truong_phong' || role === 'giam_doc_phong_ban'))
+    ));
+  if (canAccessSalesMenu) {
     navItems.splice(1, 0, {
       to: `${roleBase(role)}/sales`, icon: Briefcase,
       label: role === 'ceo' || salesDepartment === 'SALES' ? 'Kinh doanh' : 'Bàn giao Kinh doanh',
