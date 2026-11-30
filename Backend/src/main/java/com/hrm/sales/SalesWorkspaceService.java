@@ -30,7 +30,7 @@ public class SalesWorkspaceService {
                 """).stream().filter(u -> "SALES".equals(SalesAccess.kind(String.valueOf(u.get("ten_phong")))))
                 .filter(u -> actor.ceo() || Objects.equals(actor.departmentId(), number(u, "department_id")))
                 .filter(u -> actor.manager() || actor.id() == number(u, "id")).toList() : List.of();
-        boolean inbox = actor.ceo() || Set.of("ACCOUNTING", "TECHNICAL").contains(actor.departmentKind());
+        boolean inbox = actor.ceo() || "ACCOUNTING".equals(actor.departmentKind()) || actor.technicalReviewer();
         if (!actor.sales() && !inbox) throw AppException.forbidden("Bạn không có quyền truy cập Kinh doanh");
         return Map.of("sales", actor.sales(), "manager", actor.sales() && actor.manager(),
                 "director", actor.sales() && actor.director(), "ceo", actor.ceo(), "technicalReviewer", actor.technicalReviewer(),

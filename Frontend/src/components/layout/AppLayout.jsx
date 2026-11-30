@@ -18,15 +18,20 @@ import {
   MessageSquare,
   FileText,
   UserRoundCheck,
+  FolderGit2,
   Wallet,
   Calculator,
+  KeyRound,
+  Landmark,
 } from 'lucide-react';
 import logoImg from '../../assets/logo.jpg';
 import { useAuth } from '../../context/AuthContext';
 import NotificationBell from '../common/NotificationBell';
+import ChangePasswordModal from '../common/ChangePasswordModal';
 import api from '../../services/api';
 import ChatWidget from '../chat/ChatWidget';
 import { departmentKind, roleBase } from '../../pages/sales/salesUtils';
+import { isTechDepartment } from '../../pages/tech/techHelpers';
 
 // Tạm nhận diện phòng Tài chính - Kế toán theo tên (backend cũng làm vậy qua FinanceAccess).
 // Backend mới là nơi kiểm tra quyền thật sự; ở đây chỉ để hiện menu.
@@ -63,7 +68,7 @@ function NavItem({ to, icon: Icon, label, end = false, hasUnread = false }) {
             size={16}
             className={`shrink-0 transition-transform duration-200 ${isActive ? '' : 'group-hover:scale-110'}`}
           />
-          <span>{label}</span>
+          <span className="leading-snug">{label}</span>
           {hasUnread && (
             <span className="absolute right-3 top-1/2 -translate-y-1/2 w-2 h-2 bg-red-500 rounded-full shadow-sm" />
           )}
@@ -84,11 +89,13 @@ function SidebarContent({ role, tenPhong, onClose, hasUnreadChat }) {
   const ceoNav = [
     { to: '/ceo/dashboard', icon: LayoutDashboard, label: 'Tổng quan', end: true },
     { to: '/ceo/employees', icon: Users, label: 'Nhân sự' },
+    { to: '/ceo/tech-projects', icon: FolderGit2, label: 'Dự án công nghệ' },
     { to: '/ceo/lifecycle', icon: UserRoundCheck, label: 'Nhân viên mới' },
     { to: '/ceo/recruitment', icon: Briefcase, label: 'Tuyển dụng' },
     { to: '/ceo/attendance', icon: ClipboardCheck, label: 'Quản lý chấm công' },
     { to: '/ceo/requests', icon: FileText, label: 'Quản lý đơn từ' },
     { to: '/ceo/payroll', icon: Banknote, label: 'Quản lý bảng lương' },
+    { to: '/ceo/finance-tech', icon: Landmark, label: 'Tài chính ↔ Công nghệ' },
     { to: '/ceo/chat', icon: MessageSquare, label: 'Thảo luận', hasUnread: hasUnreadChat },
   ];
   const directorNav = [
@@ -102,10 +109,18 @@ function SidebarContent({ role, tenPhong, onClose, hasUnreadChat }) {
     { to: '/director/payroll', icon: Banknote, label: 'Quản lý bảng lương' },
     { to: '/director/chat', icon: MessageSquare, label: 'Thảo luận', hasUnread: hasUnreadChat },
   ];
+  const isTechDept = tenPhong === 'Kỹ thuật' || tenPhong === 'Công nghệ' ||
+    tenPhong?.toLowerCase().includes('kỹ thuật') || tenPhong?.toLowerCase().includes('công nghệ');
+  if (isTechDept) directorNav.splice(2, 0,
+    { to: '/director/tech-projects', icon: FolderGit2, label: 'Dự án công nghệ' });
   directorNav.splice(directorNav.findIndex(i => i.to === '/director/payroll') + 1, 0,
     { to: '/director/my-payroll', icon: Wallet, label: 'Phiếu lương của tôi' });
   if (tenPhong === 'Nhân sự') directorNav.splice(2, 0,
     { to: '/director/lifecycle', icon: UserRoundCheck, label: 'Nhân viên mới' });
+  if (isFinanceDepartment(tenPhong)) {
+    directorNav.splice(directorNav.findIndex(i => i.to === '/director/payroll') + 2, 0,
+      { to: '/director/finance-tech', icon: Landmark, label: 'Tài chính ↔ Công nghệ' });
+  }
   const managerNav = [
     { to: '/manager/dashboard', icon: LayoutDashboard, label: 'Tổng quan', end: true },
     { to: '/manager/employees', icon: Users, label: 'Nhân sự' },
@@ -117,10 +132,14 @@ function SidebarContent({ role, tenPhong, onClose, hasUnreadChat }) {
     { to: '/manager/payroll', icon: Banknote, label: 'Lương' },
     { to: '/manager/chat', icon: MessageSquare, label: 'Thảo luận', hasUnread: hasUnreadChat },
   ];
+  if (isTechDept) managerNav.splice(2, 0,
+    { to: '/manager/tech-projects', icon: FolderGit2, label: 'Dự án công nghệ' });
   managerNav.splice(managerNav.findIndex(i => i.to === '/manager/payroll') + 1, 0,
     { to: '/manager/my-payroll', icon: Wallet, label: 'Phiếu lương của tôi' });
   if (isFinanceDepartment(tenPhong)) {
     managerNav.find(i => i.to === '/manager/payroll').label = 'Kế toán lương';
+    managerNav.splice(managerNav.findIndex(i => i.to === '/manager/payroll') + 2, 0,
+      { to: '/manager/finance-tech', icon: Landmark, label: 'Tài chính ↔ Công nghệ' });
   }
   if (tenPhong === 'Nhân sự') managerNav.splice(2, 0,
     { to: '/manager/lifecycle', icon: UserRoundCheck, label: 'Nhân viên mới' });
@@ -131,8 +150,13 @@ function SidebarContent({ role, tenPhong, onClose, hasUnreadChat }) {
     { to: '/employee/payroll', icon: Banknote, label: 'Phiếu lương' },
     { to: '/employee/chat', icon: MessageSquare, label: 'Thảo luận', hasUnread: hasUnreadChat },
   ];
-  if (isFinanceDepartment(tenPhong)) employeeNav.splice(3, 0,
-    { to: '/employee/finance-payroll', icon: Calculator, label: 'Kế toán lương' });
+  if (isTechDept) employeeNav.splice(1, 0,
+    { to: '/employee/my-projects', icon: FolderGit2, label: 'Dự án của tôi' });
+  if (isFinanceDepartment(tenPhong)) {
+    employeeNav.splice(3, 0,
+      { to: '/employee/finance-payroll', icon: Calculator, label: 'Kế toán lương' },
+      { to: '/employee/finance-tech', icon: Landmark, label: 'Tài chính ↔ Công nghệ' });
+  }
 
   const navItems =
     role === 'admin' ? adminNav
@@ -142,7 +166,14 @@ function SidebarContent({ role, tenPhong, onClose, hasUnreadChat }) {
             : employeeNav;
 
   const salesDepartment = departmentKind(tenPhong);
-  if (role === 'ceo' || (role !== 'admin' && salesDepartment !== 'OTHER')) {
+  const isTechForSales = isTechDepartment(tenPhong);
+  const canAccessSalesMenu =
+    role === 'ceo' ||
+    (role !== 'admin' && (
+      salesDepartment === 'SALES' ||
+      (salesDepartment === 'RECEIVER' && (!isTechForSales || role === 'truong_phong' || role === 'giam_doc_phong_ban'))
+    ));
+  if (canAccessSalesMenu) {
     navItems.splice(1, 0, {
       to: `${roleBase(role)}/sales`, icon: Briefcase,
       label: role === 'ceo' || salesDepartment === 'SALES' ? 'Kinh doanh' : 'Bàn giao Kinh doanh',
@@ -199,13 +230,19 @@ function SidebarContent({ role, tenPhong, onClose, hasUnreadChat }) {
 }
 
 export function AppLayout() {
-  const { logout, hoTen, role, tenPhong } = useAuth();
+  const { logout, hoTen, role, tenPhong, mustChangePassword, userId } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [hasUnreadChat, setHasUnreadChat] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [firstLoginDismissed, setFirstLoginDismissed] = useState(false);
+
+  useEffect(() => {
+    setFirstLoginDismissed(false);
+  }, [userId]);
 
   useEffect(() => {
     const fetchUnreadChat = async () => {
@@ -262,7 +299,7 @@ export function AppLayout() {
 
       {/* Main area */}
       <div className="flex flex-col flex-1 min-w-0">
-        <header className="h-16 bg-white/80 backdrop-blur-xl border-b border-slate-200/60 shadow-[0_2px_10px_rgba(0,0,0,0.02)] flex items-center px-6 gap-4 shrink-0 z-10">
+        <header className="relative h-16 bg-white/80 backdrop-blur-xl border-b border-slate-200/60 shadow-[0_2px_10px_rgba(0,0,0,0.02)] flex items-center px-6 gap-4 shrink-0 z-30">
           <button
             type="button"
             onClick={() => setSidebarOpen((open) => !open)}
@@ -316,8 +353,8 @@ export function AppLayout() {
             {/* Dropdown */}
             {userMenuOpen && (
               <>
-                <div className="fixed inset-0 z-10" onClick={() => setUserMenuOpen(false)} />
-                <div className="absolute right-0 top-full mt-2 w-48 bg-white border border-slate-100 rounded-xl shadow-[0_8px_30px_rgb(0,0,0,0.12)] z-20 py-1 animate-fade-in-down overflow-hidden">
+                <div className="fixed inset-0 z-40" onClick={() => setUserMenuOpen(false)} />
+                <div className="absolute right-0 top-full mt-2 w-48 bg-white border border-slate-100 rounded-xl shadow-[0_8px_30px_rgb(0,0,0,0.12)] z-50 py-1 animate-fade-in-down overflow-hidden">
                   <div className="px-4 py-3 border-b border-slate-100 bg-slate-50">
                     <p className="text-sm font-semibold text-slate-800 truncate">{hoTen}</p>
                     <p className="text-xs text-slate-500 mt-0.5">{roleLabels[role]}</p>
@@ -327,15 +364,25 @@ export function AppLayout() {
                       setUserMenuOpen(false);
                       navigate('profile');
                     }}
-                    className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-slate-600 hover:bg-slate-50 transition-colors text-left border-b border-slate-100"
+                    className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-slate-600 hover:bg-slate-50 transition-colors text-left border-b border-slate-100 cursor-pointer"
                   >
                     <UserSquare2 size={14} />
                     Hồ sơ cá nhân
                   </button>
                   <button
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setChangePasswordOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-slate-600 hover:bg-slate-50 transition-colors text-left border-b border-slate-100 cursor-pointer"
+                  >
+                    <KeyRound size={14} />
+                    Đổi mật khẩu
+                  </button>
+                  <button
                     id="logout-btn"
                     onClick={handleLogout}
-                    className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-rose-600 hover:bg-rose-50 transition-colors text-left"
+                    className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-rose-600 hover:bg-rose-50 transition-colors text-left cursor-pointer"
                   >
                     <LogOut size={14} />
                     Đăng xuất
@@ -351,6 +398,14 @@ export function AppLayout() {
         </main>
       </div>
       <ChatWidget />
+      <ChangePasswordModal
+        isOpen={changePasswordOpen || (mustChangePassword && !firstLoginDismissed)}
+        isFirstLogin={!changePasswordOpen && mustChangePassword}
+        onClose={() => {
+          setChangePasswordOpen(false);
+          if (mustChangePassword) setFirstLoginDismissed(true);
+        }}
+      />
     </div>
   );
 }

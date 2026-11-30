@@ -3,11 +3,14 @@ package com.hrm.ai.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.netty.resolver.DefaultAddressResolverGroup;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
+import reactor.netty.http.client.HttpClient;
 import reactor.util.retry.Retry;
 
 import java.time.Duration;
@@ -28,7 +31,12 @@ public class GeminiClientService {
                                @Value("${app.gemini.base-url}") String baseUrl,
                                @Value("${app.gemini.api-key}") String apiKey) {
         this.apiKey = apiKey;
+        // Dùng OS/JVM DNS resolver (DefaultAddressResolverGroup) thay vì Netty async DNS
+        // để khắc phục triệt để lỗi "Failed to resolve 'generativelanguage.googleapis.com' [A(1), AAAA(28)]" trên Windows.
+        HttpClient httpClient = HttpClient.create()
+                .resolver(DefaultAddressResolverGroup.INSTANCE);
         this.webClient = webClientBuilder
+                .clientConnector(new ReactorClientHttpConnector(httpClient))
                 .baseUrl(baseUrl)
                 .defaultHeader("Content-Type", "application/json")
                 .build();
@@ -45,17 +53,39 @@ public class GeminiClientService {
     }
 
     public Mono<String> callGemini(String prompt, int timeoutSeconds, int maxRetry) {
+        return callGeminiInternal(prompt, timeoutSeconds, maxRetry, false);
+    }
+
+    /**
+     * Gọi Gemini API với chế độ ép trả JSON chuẩn (responseMimeType = application/json),
+     * nhanh hơn và ổn định hơn rõ rệt cho các tác vụ có cấu trúc (AI chia Sprint, chia Task).
+     */
+    public Mono<String> callGeminiJson(String prompt, int timeoutSeconds, int maxRetry) {
+        return callGeminiInternal(prompt, timeoutSeconds, maxRetry, true);
+    }
+
+    private Mono<String> callGeminiInternal(String prompt, int timeoutSeconds, int maxRetry, boolean jsonMode) {
         String url = "/models/" + model + ":generateContent?key=" + apiKey;
 
-        String requestBody = """
-            {
-              "contents": [{
-                "parts": [{"text": "%s"}]
-              }]
+        String requestBody;
+        try {
+            ObjectNode rootNode = objectMapper.createObjectNode();
+            rootNode.putArray("contents")
+                    .addObject()
+                    .putArray("parts")
+                    .addObject()
+                    .put("text", prompt == null ? "" : prompt);
+            if (jsonMode) {
+                ObjectNode genCfg = rootNode.putObject("generationConfig");
+                genCfg.put("responseMimeType", "application/json");
+                genCfg.put("temperature", 0.2);
             }
-            """.formatted(escapeJson(prompt));
+            requestBody = objectMapper.writeValueAsString(rootNode);
+        } catch (Exception e) {
+            return Mono.error(new RuntimeException("Lỗi serialize JSON cho Gemini: " + e.getMessage()));
+        }
 
-        log.debug("[Gemini] Calling model={}, promptLen={}", model, prompt.length());
+        log.debug("[Gemini] Calling model={}, jsonMode={}, promptLen={}", model, jsonMode, prompt != null ? prompt.length() : 0);
 
         return webClient.post()
                 .uri(url)
@@ -138,11 +168,18 @@ public class GeminiClientService {
                 JsonNode content = root.get("candidates").get(0).get("content");
                 if (content != null && content.has("parts") && content.get("parts").isArray()
                         && content.get("parts").size() > 0) {
+                    // Ưu tiên lấy text part chính thức (bỏ qua thought part nếu model có trả thinking riêng)
+                    String fallbackThought = null;
                     for (JsonNode part : content.get("parts")) {
                         if (part.has("text")) {
+                            if (part.path("thought").asBoolean(false)) {
+                                if (fallbackThought == null) fallbackThought = part.get("text").asText("").trim();
+                                continue;
+                            }
                             return part.get("text").asText("").trim();
                         }
                     }
+                    if (fallbackThought != null) return fallbackThought;
                     return ""; // Không có text part (ví dụ: chỉ có functionCall)
                 }
             }
