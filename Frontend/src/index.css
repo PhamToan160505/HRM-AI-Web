@@ -196,4 +196,49 @@
   .nav-active-glow {
     box-shadow: inset 3px 0 0 #2563EB, 0 0 20px 0 rgba(37, 99, 235, 0.15);
   }
+
+  /* Sprint Kanban Card: GPU-only interactive hover gated to fine pointers */
+  .kanban-card-interactive {
+    transition: transform 0.22s cubic-bezier(0.23, 1, 0.32, 1),
+      box-shadow 0.22s cubic-bezier(0.23, 1, 0.32, 1),
+      border-color 0.2s ease;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .kanban-card-interactive:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 10px 24px -8px rgba(15, 37, 87, 0.14), 0 4px 10px -4px rgba(37, 99, 235, 0.08);
+    }
+  }
+
+  @keyframes kanban-shimmer-sweep {
+    0% {
+      transform: translateX(-120%) skewX(-18deg);
+      opacity: 0;
+    }
+    20% {
+      opacity: 0.9;
+    }
+    80% {
+      opacity: 0.85;
+    }
+    100% {
+      transform: translateX(240%) skewX(-18deg);
+      opacity: 0;
+    }
+  }
+
+  .kanban-shimmer-sweep {
+    animation: kanban-shimmer-sweep 0.95s cubic-bezier(0.23, 1, 0.32, 1) forwards;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .kanban-card-interactive:hover {
+      transform: none;
+    }
+    .kanban-shimmer-sweep {
+      animation: none;
+      opacity: 0;
+    }
+  }
 }
