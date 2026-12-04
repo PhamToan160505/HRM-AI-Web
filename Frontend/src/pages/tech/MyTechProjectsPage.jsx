@@ -656,7 +656,7 @@ export default function MyTechProjectsPage() {
     },
     {
       id: 'tasks',
-      label: 'Nhiệm vụ Sprint',
+      label: 'Quản lý Task',
       count: myTasksSummary.total,
       pendingCount: myTasksSummary.open,
       icon: CheckSquare,
@@ -687,7 +687,7 @@ export default function MyTechProjectsPage() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="space-y-6 max-w-7xl mx-auto pb-12">
+      <div className="space-y-6 max-w-7xl mx-auto pb-2">
         {/* 1. Command Header */}
         <motion.div
           initial={{ opacity: 0, y: 8 }}
@@ -1008,7 +1008,7 @@ export default function MyTechProjectsPage() {
                               ? 'bg-orange-500 text-white'
                               : 'bg-orange-50 text-orange-700 border border-orange-200'
                           }`}
-                          title={tab.id === 'tasks' ? 'Nhiệm vụ Sprint chưa hoàn tất' : 'Phiếu đánh giá kỳ mới đang chờ bạn tự đánh giá'}
+                          title={tab.id === 'tasks' ? 'Task chưa hoàn tất' : 'Phiếu đánh giá kỳ mới đang chờ bạn tự đánh giá'}
                         >
                           {tab.id === 'tasks' ? `${tab.pendingCount} đang mở` : `${tab.pendingCount} cần nộp`}
                         </span>
