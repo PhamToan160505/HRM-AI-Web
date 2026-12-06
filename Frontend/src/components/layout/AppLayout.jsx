@@ -258,9 +258,11 @@ export function AppLayout() {
     const interval = setInterval(fetchUnreadChat, 30000);
 
     window.addEventListener('chatRead', fetchUnreadChat);
+    window.addEventListener('hrm:tech-sync', fetchUnreadChat);
     return () => {
       clearInterval(interval);
       window.removeEventListener('chatRead', fetchUnreadChat);
+      window.removeEventListener('hrm:tech-sync', fetchUnreadChat);
     };
   }, []);
 

@@ -28,6 +28,8 @@ import {
   TrendingUp,
   Users2,
   MessageSquare,
+  MessageSquarePlus,
+  Loader2,
   Star,
   Video,
   Briefcase,
@@ -36,6 +38,7 @@ import {
 import { MotionConfig, motion, AnimatePresence } from 'framer-motion';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from 'recharts';
 import api from '../../services/api';
+import { chatService } from '../../services/chat.service';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../components/common/Toast';
 import MyTechProfileTab from './components/MyTechProfileTab';
@@ -145,6 +148,7 @@ export default function MyTechProjectsPage() {
   const [isWorklogModalOpen, setIsWorklogModalOpen] = useState(false);
   const [worklogInitialProjectId, setWorklogInitialProjectId] = useState(null);
   const [worklogInitialPreset, setWorklogInitialPreset] = useState(null);
+  const [creatingChatProjectId, setCreatingChatProjectId] = useState(null);
   const [editingWorklog, setEditingWorklog] = useState(null);
   const [tasksRefreshSignal, setTasksRefreshSignal] = useState(0);
   const [wlProjectFilter, setWlProjectFilter] = useState('');
@@ -330,7 +334,21 @@ export default function MyTechProjectsPage() {
     };
 
     const handleRealtimeNotification = (e) => {
-      const notifType = String(e?.detail?.loai || '').toUpperCase();
+      const detail = e?.detail || {};
+      const notifType = String(detail.loai || '').toUpperCase();
+      if (notifType === 'TECH_STAFFING_REQUEST_APPROVED') {
+        toastRef.current?.show(
+          detail.tieuDe || 'Yêu cầu xin cấp nhân sự đã được duyệt',
+          detail.noiDung || 'Đội ngũ Kỹ thuật tham gia dự án của bạn vừa được bổ sung thành viên mới.',
+          'success'
+        );
+      } else if (notifType === 'TECH_STAFFING_REQUEST_REJECTED') {
+        toastRef.current?.show(
+          detail.tieuDe || 'Yêu cầu xin cấp nhân sự chưa được duyệt',
+          detail.noiDung || 'Quản lý Công nghệ đã phản hồi yêu cầu xin cấp nhân sự của bạn.',
+          'warning'
+        );
+      }
       if (notifType.startsWith('TECH_') || notifType.startsWith('RECRUITMENT_')) {
         scheduleQuietRefresh();
       }
@@ -359,6 +377,38 @@ export default function MyTechProjectsPage() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [loadAllData]);
+
+  const handleCreateProjectChat = async (project) => {
+    if (!project?.id || creatingChatProjectId) return;
+    try {
+      setCreatingChatProjectId(project.id);
+      const res = await chatService.createProjectGroup(project.id);
+      const created = res?.data;
+      if (created?.id) {
+        setProjects((prev) =>
+          prev.map((p) => (p.id === project.id ? { ...p, chatGroupId: created.id } : p))
+        );
+        window.dispatchEvent(new Event('chatRead'));
+        const supCount = Number(created.supervisorsCount || 0);
+        const projMemCount = Number(created.projectMembersCount || 0);
+        toastRef.current?.show(
+          created.alreadyExisted ? 'Đã đồng bộ nhóm thảo luận dự án' : 'Đã tạo nhóm thảo luận dự án',
+          `Nhóm "${created.name}" đã sẵn sàng tại Tab Thảo luận (${projMemCount} thành viên dự án${
+            supCount > 0 ? ` + ${supCount} quản lý Công nghệ giám sát` : ''
+          }).`,
+          'success'
+        );
+      }
+    } catch (err) {
+      toastRef.current?.show(
+        'Không thể tạo nhóm thảo luận',
+        err.response?.data?.message || 'Đã có lỗi xảy ra khi khởi tạo nhóm dự án.',
+        'error'
+      );
+    } finally {
+      setCreatingChatProjectId(null);
+    }
+  };
 
   useEffect(() => {
     if (!deleteWorklogTarget) return;
@@ -1606,7 +1656,42 @@ export default function MyTechProjectsPage() {
                                   )}
                                 </div>
 
-                                <div className="flex items-center gap-2 shrink-0">
+                                <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                                  {project.chatGroupId ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        navigate(`/employee/chat?groupId=${project.chatGroupId}`);
+                                      }}
+                                      className="px-3 py-1.5 text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl transition flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap"
+                                      title="Mở nhóm thảo luận của dự án này trong Tab Thảo luận"
+                                    >
+                                      <MessageSquare size={13} />
+                                      <span>Nhóm chat</span>
+                                    </button>
+                                  ) : isLead ? (
+                                    <button
+                                      type="button"
+                                      disabled={creatingChatProjectId === project.id}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleCreateProjectChat(project);
+                                      }}
+                                      className="px-3 py-1.5 text-xs font-bold bg-blue-50 hover:bg-blue-100 text-[#0F2557] border border-blue-200 rounded-xl transition flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                                      title="Tạo nhóm thảo luận dự án bên Tab Thảo luận (tự động thêm thành viên dự án cùng Giám đốc & Trưởng phòng Công nghệ)"
+                                    >
+                                      {creatingChatProjectId === project.id ? (
+                                        <Loader2 size={13} className="animate-spin" />
+                                      ) : (
+                                        <MessageSquarePlus size={13} />
+                                      )}
+                                      <span>
+                                        {creatingChatProjectId === project.id ? 'Đang tạo...' : 'Tạo nhóm'}
+                                      </span>
+                                    </button>
+                                  ) : null}
+
                                   <button
                                     type="button"
                                     onClick={(e) => {

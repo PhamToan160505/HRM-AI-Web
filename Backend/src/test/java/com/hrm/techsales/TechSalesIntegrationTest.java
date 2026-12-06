@@ -980,6 +980,190 @@ class TechSalesIntegrationTest {
         assertThat(cr.getStatus()).isEqualTo("SCHEDULED_IN_SPRINT");
     }
 
+    @Test
+    @DisplayName("Khóa nghiệm thu (409 Conflict): Chặn tuyệt đối Sửa/Xóa/Cập nhật đối với Sprint, Milestone, Task đã CLIENT_ACCEPTED hoặc HANDED_OVER_TO_SALES")
+    void acceptedAndHandedOverSprints_blockAllEditAndDeleteOperations() {
+        User techLead = buildUser(20L, "Nguyễn Hoàng Nam", Role.NHAN_VIEN, 2L);
+        User engineer = buildUser(30L, "Trần Quốc Bảo", Role.NHAN_VIEN, 2L);
+        TechProject project = TechProject.builder()
+                .id(10L).projectCode("PRJ-KD-2026-000001").projectName("Website TMĐT Hoàng Long")
+                .status(ProjectStatus.IN_PROGRESS).build();
+
+        TechProjectSprint acceptedSprint = TechProjectSprint.builder()
+                .id(1L).projectId(10L).sprintNumber(1).sprintCode("SP-1").sprintType("CORE")
+                .name("Sprint 1: Khởi tạo & SSO").status("CLIENT_ACCEPTED")
+                .plannedEffortDays(BigDecimal.TEN).build();
+        TechProjectSprint handedOverSprint = TechProjectSprint.builder()
+                .id(2L).projectId(10L).sprintNumber(2).sprintCode("SP-2").sprintType("CORE")
+                .name("Sprint 2: CMS").status("HANDED_OVER_TO_SALES")
+                .plannedEffortDays(BigDecimal.TEN).build();
+
+        TechProjectMilestone acceptedMs = TechProjectMilestone.builder()
+                .id(101L).project(project).sprintId(1L).title("M1 SSO")
+                .weightPercent(100).completionPercent(100).status(MilestoneStatus.COMPLETED).build();
+        TechMilestoneTask acceptedTask = TechMilestoneTask.builder()
+                .id(501L).projectId(10L).milestoneId(101L).assigneeId(30L)
+                .title("API OAuth2 SSO").status("DONE").estimatedHours(BigDecimal.valueOf(8)).build();
+
+        when(userRepository.findById(20L)).thenReturn(Optional.of(techLead));
+        when(userRepository.findById(30L)).thenReturn(Optional.of(engineer));
+        when(handoffService.isTechDepartment(2L)).thenReturn(true);
+        when(projectRepository.findById(10L)).thenReturn(Optional.of(project));
+        when(memberRepository.findByProjectIdAndUserIdAndIsActiveTrue(10L, 20L))
+                .thenReturn(Optional.of(TechProjectMember.builder().project(project).userId(20L).projectRole(ProjectRole.TECH_LEAD).isActive(true).build()));
+        when(memberRepository.findByProjectIdAndUserIdAndIsActiveTrue(10L, 30L))
+                .thenReturn(Optional.of(TechProjectMember.builder().project(project).userId(30L).projectRole(ProjectRole.BACKEND_DEV).isActive(true).build()));
+        when(sprintRepository.findById(1L)).thenReturn(Optional.of(acceptedSprint));
+        when(sprintRepository.findById(2L)).thenReturn(Optional.of(handedOverSprint));
+        when(milestoneRepository.findById(101L)).thenReturn(Optional.of(acceptedMs));
+        when(taskRepository.findById(501L)).thenReturn(Optional.of(acceptedTask));
+
+        // 1. Chặn Sửa & Xóa Sprint đã CLIENT_ACCEPTED
+        UpdateSprintRequest updSprint = new UpdateSprintRequest("Đổi tên SP-1", "Goal", 2,
+                LocalDate.of(2026, 11, 29), LocalDate.of(2026, 12, 12), BigDecimal.TEN, true);
+        assertThatThrownBy(() -> service.updateSprint(1L, updSprint, 20L))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT);
+        assertThatThrownBy(() -> service.deleteSprint(1L, 20L))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT);
+
+        // 2. Chặn Sửa & Xóa Sprint đang HANDED_OVER_TO_SALES
+        assertThatThrownBy(() -> service.updateSprint(2L, updSprint, 20L))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT);
+        assertThatThrownBy(() -> service.deleteSprint(2L, 20L))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT);
+
+        // 3. Chặn Thêm / Sửa / Xóa Milestone thuộc Sprint đã CLIENT_ACCEPTED
+        SaveSprintMilestoneRequest msReq = new SaveSprintMilestoneRequest("Mốc sửa", "Mô tả", LocalDate.of(2026, 12, 10), 50);
+        assertThatThrownBy(() -> service.createSprintMilestone(1L, msReq, 20L))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT);
+        assertThatThrownBy(() -> service.updateSprintMilestone(101L, msReq, 20L))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT);
+        assertThatThrownBy(() -> service.deleteSprintMilestone(101L, 20L))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT);
+
+        // 4. Chặn Sửa / Xóa / Đổi trạng thái / Duyệt Task thuộc Sprint đã CLIENT_ACCEPTED
+        CreateSingleTaskRequest taskReq = new CreateSingleTaskRequest();
+        taskReq.setTitle("Đổi tên task");
+        taskReq.setRequiredRole("BACKEND_DEV");
+        taskReq.setPriority("HIGH");
+        taskReq.setEstimatedHours(BigDecimal.valueOf(6));
+        taskReq.setDueDate(LocalDate.of(2026, 12, 10));
+        taskReq.setAssigneeId(30L);
+        assertThatThrownBy(() -> service.updateTaskAssignment(501L, taskReq, 20L))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT);
+        assertThatThrownBy(() -> service.deleteTask(501L, 20L))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT);
+        assertThatThrownBy(() -> service.updateMyTaskStatus(501L, new UpdateTaskStatusRequest("IN_PROGRESS", null, null), 30L))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT);
+        assertThatThrownBy(() -> service.reviewTask(501L, new ReviewTaskRequest(false, "Trả lại"), 20L))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT);
+
+        verify(sprintRepository, never()).delete(any());
+        verify(milestoneRepository, never()).delete(any());
+        verify(taskRepository, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("Sửa/Xóa Sprint, Milestone, Task ở trạng thái PLANNED/IN_PROGRESS: kiểm tra quỹ trọng số, đồng bộ 0% khi xóa Task DONE cuối và hoàn trạng thái CR khi xóa Sprint CR")
+    void editableSprints_allowUpdateAndDeleteWithCascadeCrRollbackAndProgressReset() {
+        User techLead = buildUser(20L, "Nguyễn Hoàng Nam", Role.NHAN_VIEN, 2L);
+        TechProject project = TechProject.builder()
+                .id(10L).projectCode("PRJ-KD-2026-000001").projectName("Website TMĐT Hoàng Long")
+                .status(ProjectStatus.IN_PROGRESS)
+                .startDate(LocalDate.of(2026, 11, 29)).endDate(LocalDate.of(2026, 12, 26)).build();
+
+        TechProjectSprint sprint = TechProjectSprint.builder()
+                .id(2L).projectId(10L).sprintNumber(2).sprintCode("CR-SP-1").sprintType("CHANGE_REQUEST")
+                .name("Sprint 2: Lõi CMS").goal("Goal cũ").status("IN_PROGRESS")
+                .durationWeeks(2).startDate(LocalDate.of(2026, 12, 13)).endDate(LocalDate.of(2026, 12, 26))
+                .plannedEffortDays(BigDecimal.TEN).build();
+
+        TechProjectMilestone ms = TechProjectMilestone.builder()
+                .id(201L).project(project).sprintId(2L).title("M1 CMS")
+                .dueDate(LocalDate.of(2026, 12, 20)).weightPercent(40)
+                .completionPercent(100).status(MilestoneStatus.COMPLETED).build();
+        TechMilestoneTask task = TechMilestoneTask.builder()
+                .id(601L).projectId(10L).milestoneId(201L).title("T1 CMS")
+                .status("DONE").estimatedHours(BigDecimal.valueOf(8)).build();
+        TechMilestoneDodItem dod = TechMilestoneDodItem.builder()
+                .id(701L).milestone(ms).title("Unit test pass").isRequired(true).isCompleted(true).build();
+        TechSalesChangeRequest cr = TechSalesChangeRequest.builder()
+                .id(77L).crCode("CR-2026-0001").projectId(10L).targetSprintId(2L)
+                .status("SCHEDULED_IN_SPRINT").build();
+
+        when(userRepository.findById(20L)).thenReturn(Optional.of(techLead));
+        when(handoffService.isTechDepartment(2L)).thenReturn(true);
+        when(projectRepository.findById(10L)).thenReturn(Optional.of(project));
+        when(memberRepository.findByProjectIdAndUserIdAndIsActiveTrue(10L, 20L))
+                .thenReturn(Optional.of(TechProjectMember.builder().project(project).userId(20L).projectRole(ProjectRole.TECH_LEAD).isActive(true).build()));
+        when(memberRepository.existsByProjectIdAndUserIdAndIsActiveTrue(10L, 20L)).thenReturn(true);
+        when(sprintRepository.findById(2L)).thenReturn(Optional.of(sprint));
+        when(sprintRepository.findByProjectIdOrderBySprintNumberAsc(10L)).thenReturn(List.of(sprint));
+        when(milestoneRepository.findById(201L)).thenReturn(Optional.of(ms));
+        when(milestoneRepository.findByProjectIdOrderByDueDateAscIdAsc(10L)).thenReturn(List.of(ms));
+        when(taskRepository.findByProjectIdOrderByMilestoneIdAscIdAsc(10L)).thenReturn(List.of());
+        when(taskRepository.findByMilestoneIdOrderByIdAsc(201L)).thenReturn(List.of());
+        when(changeRequestRepository.findByProjectIdOrderByCreatedAtDesc(10L)).thenReturn(List.of(cr));
+        when(sprintRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(projectRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(milestoneRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(changeRequestRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        // 1. Sửa Sprint ở trạng thái IN_PROGRESS -> cập nhật tên, ngày công, dời hạn dự án
+        service.updateSprint(2L, new UpdateSprintRequest(
+                "Sprint 2: Lõi CMS (Điều chỉnh)", "Goal mới", 3,
+                LocalDate.of(2026, 12, 13), LocalDate.of(2027, 1, 2), BigDecimal.valueOf(15), true), 20L);
+        assertThat(sprint.getName()).isEqualTo("Sprint 2: Lõi CMS (Điều chỉnh)");
+        assertThat(sprint.getPlannedEffortDays()).isEqualByComparingTo("15");
+        assertThat(project.getEndDate()).isEqualTo(LocalDate.of(2027, 1, 2));
+
+        // 2. Sửa Milestone vượt quỹ 100% (các mốc khác 70% + mới 40% = 110%) -> 400 Bad Request
+        when(milestoneRepository.sumWeightPercentBySprintIdExcluding(2L, 201L)).thenReturn(70);
+        assertThatThrownBy(() -> service.updateSprintMilestone(201L,
+                new SaveSprintMilestoneRequest("M1 CMS mới", "Desc", LocalDate.of(2026, 12, 22), 40), 20L))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        // Sửa Milestone hợp lệ (70% + 30% = 100%) -> thành công
+        service.updateSprintMilestone(201L,
+                new SaveSprintMilestoneRequest("M1 CMS mới", "Desc", LocalDate.of(2026, 12, 22), 30), 20L);
+        assertThat(ms.getTitle()).isEqualTo("M1 CMS mới");
+        assertThat(ms.getWeightPercent()).isEqualTo(30);
+
+        // 3. Xóa Task DONE cuối cùng của Milestone -> completionPercent tự reset về 0% và NOT_STARTED
+        ms.setCompletionPercent(100);
+        ms.setStatus(MilestoneStatus.COMPLETED);
+        when(taskRepository.findById(601L)).thenReturn(Optional.of(task));
+        service.deleteTask(601L, 20L);
+        verify(taskRepository).delete(task);
+        assertThat(ms.getCompletionPercent()).isEqualTo(0);
+        assertThat(ms.getStatus()).isEqualTo(MilestoneStatus.NOT_STARTED);
+
+        // 4. Xóa Sprint CR -> xóa sạch Task, DoD, Milestone con + trả CR về READY_FOR_SPRINT
+        when(milestoneRepository.findBySprintIdOrderByDueDateAscIdAsc(2L)).thenReturn(List.of(ms));
+        when(taskRepository.findByMilestoneIdOrderByIdAsc(201L)).thenReturn(List.of(task));
+        when(dodItemRepository.findByMilestoneIdOrderByCreatedAtAsc(201L)).thenReturn(List.of(dod));
+        service.deleteSprint(2L, 20L);
+
+        verify(taskRepository).deleteAll(List.of(task));
+        verify(dodItemRepository).deleteAll(List.of(dod));
+        verify(milestoneRepository).deleteAll(List.of(ms));
+        verify(sprintRepository).delete(sprint);
+        assertThat(cr.getTargetSprintId()).isNull();
+        assertThat(cr.getStatus()).isEqualTo("READY_FOR_SPRINT");
+    }
+
     private User buildUser(Long id, String name, Role role, Long deptId) {
         User u = new User();
         u.setId(id);

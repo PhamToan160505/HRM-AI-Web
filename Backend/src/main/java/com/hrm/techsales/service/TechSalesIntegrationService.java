@@ -859,6 +859,231 @@ public class TechSalesIntegrationService {
                 .findFirst().orElse(null);
     }
 
+    private void requireSprintEditable(TechProjectSprint sprint, String actionLabel) {
+        if (sprint == null) return;
+        String st = sprint.getStatus();
+        if (st == null || st.isBlank()) return;
+        if ("CLIENT_ACCEPTED".equals(st)) {
+            throw AppException.conflict("Sprint " + sprint.getSprintCode()
+                    + " đang ở trạng thái 'Khách đã nghiệm thu' nên đã khóa cố định — không thể " + actionLabel + ".");
+        }
+        if ("HANDED_OVER_TO_SALES".equals(st) || "SUBMITTED_TO_CLIENT".equals(st)) {
+            throw AppException.conflict("Sprint " + sprint.getSprintCode()
+                    + " đang trong quá trình bàn giao / chờ khách hàng nghiệm thu — không thể " + actionLabel + " lúc này.");
+        }
+    }
+
+    private void requireMilestoneSprintEditable(TechProjectMilestone milestone, String actionLabel) {
+        if (milestone == null || milestone.getSprintId() == null) return;
+        sprintRepository.findById(milestone.getSprintId())
+                .ifPresent(sp -> requireSprintEditable(sp, actionLabel));
+    }
+
+    @Transactional
+    public SprintViewDto updateSprint(Long sprintId, UpdateSprintRequest req, Long actorId) {
+        User actor = requireUser(actorId);
+        TechProjectSprint sprint = sprintRepository.findById(sprintId)
+                .orElseThrow(() -> AppException.notFound("Không tìm thấy Sprint ID: " + sprintId));
+        TechProject project = requireProject(sprint.getProjectId());
+        requireCanManageAgile(project.getId(), actor);
+        requireSprintEditable(sprint, "chỉnh sửa Sprint");
+
+        if (req == null || req.getName() == null || req.getName().isBlank()) {
+            throw AppException.badRequest("Tên Sprint không được để trống.");
+        }
+        LocalDate start = req.getStartDate() != null ? req.getStartDate() : sprint.getStartDate();
+        LocalDate end = req.getEndDate() != null ? req.getEndDate() : sprint.getEndDate();
+        if (start != null && end != null && end.isBefore(start)) {
+            throw AppException.badRequest("Ngày kết thúc Sprint không được trước ngày bắt đầu.");
+        }
+        BigDecimal effort = req.getPlannedEffortDays() != null ? req.getPlannedEffortDays() : sprint.getPlannedEffortDays();
+        if (effort == null || effort.compareTo(BigDecimal.ZERO) <= 0) {
+            throw AppException.badRequest("Ngày công dự toán của Sprint phải lớn hơn 0.");
+        }
+        int durW = req.getDurationWeeks() != null
+                ? Math.max(1, Math.min(8, req.getDurationWeeks()))
+                : (start != null && end != null
+                        ? Math.max(1, (int) Math.ceil((ChronoUnit.DAYS.between(start, end) + 1) / 7.0))
+                        : (sprint.getDurationWeeks() != null ? sprint.getDurationWeeks() : 2));
+
+        sprint.setName(req.getName().trim());
+        sprint.setGoal(req.getGoal() != null ? req.getGoal().trim() : null);
+        sprint.setDurationWeeks(durW);
+        if (start != null) sprint.setStartDate(start);
+        if (end != null) sprint.setEndDate(end);
+        sprint.setPlannedEffortDays(effort);
+        if (req.getRequiresClientAcceptance() != null) {
+            sprint.setRequiresClientAcceptance(req.getRequiresClientAcceptance());
+        }
+        sprintRepository.save(sprint);
+
+        if (end != null && (project.getEndDate() == null || end.isAfter(project.getEndDate()))) {
+            project.setEndDate(end);
+            projectRepository.save(project);
+        }
+
+        broadcastSync("SPRINT_UPDATED", project.getId());
+        return getProjectSprintBoard(project.getId(), actorId).getSprints().stream()
+                .filter(s -> s.getId().equals(sprintId))
+                .findFirst().orElse(null);
+    }
+
+    @Transactional
+    public void deleteSprint(Long sprintId, Long actorId) {
+        User actor = requireUser(actorId);
+        TechProjectSprint sprint = sprintRepository.findById(sprintId)
+                .orElseThrow(() -> AppException.notFound("Không tìm thấy Sprint ID: " + sprintId));
+        TechProject project = requireProject(sprint.getProjectId());
+        requireCanManageAgile(project.getId(), actor);
+        requireSprintEditable(sprint, "xóa Sprint");
+
+        // Nếu có Change Request gắn vào Sprint này -> gỡ liên kết & đưa CR đích về READY_FOR_SPRINT để tạo lại
+        List<TechSalesChangeRequest> projectCrs = changeRequestRepository.findByProjectIdOrderByCreatedAtDesc(project.getId());
+        if (projectCrs != null) {
+            for (TechSalesChangeRequest cr : projectCrs) {
+                boolean touched = false;
+                if (sprintId.equals(cr.getTargetSprintId())) {
+                    cr.setTargetSprintId(null);
+                    if ("SCHEDULED_IN_SPRINT".equals(cr.getStatus())) {
+                        cr.setStatus("READY_FOR_SPRINT");
+                    }
+                    touched = true;
+                }
+                if (sprintId.equals(cr.getSourceSprintId())) {
+                    cr.setSourceSprintId(null);
+                    touched = true;
+                }
+                if (touched) {
+                    changeRequestRepository.save(cr);
+                }
+            }
+        }
+
+        // Xóa toàn bộ Task, DoD và Milestone thuộc Sprint này (tránh để sót Milestone mồ côi do ON DELETE SET NULL)
+        // Worklog đã ghi sẽ tự giữ nguyên lịch sử giờ công & set milestone_id/task_id = NULL theo ràng buộc DB
+        List<TechProjectMilestone> spMs = milestoneRepository.findBySprintIdOrderByDueDateAscIdAsc(sprintId);
+        if (spMs != null && !spMs.isEmpty()) {
+            for (TechProjectMilestone ms : spMs) {
+                List<TechMilestoneTask> msTasks = taskRepository.findByMilestoneIdOrderByIdAsc(ms.getId());
+                if (msTasks != null && !msTasks.isEmpty()) {
+                    taskRepository.deleteAll(msTasks);
+                }
+                List<TechMilestoneDodItem> msDods = dodItemRepository.findByMilestoneIdOrderByCreatedAtAsc(ms.getId());
+                if (msDods != null && !msDods.isEmpty()) {
+                    dodItemRepository.deleteAll(msDods);
+                }
+            }
+            milestoneRepository.deleteAll(spMs);
+        }
+
+        sprintRepository.delete(sprint);
+        broadcastSync("SPRINT_DELETED", project.getId());
+    }
+
+    @Transactional
+    public SprintViewDto createSprintMilestone(Long sprintId, SaveSprintMilestoneRequest req, Long actorId) {
+        User actor = requireUser(actorId);
+        TechProjectSprint sprint = sprintRepository.findById(sprintId)
+                .orElseThrow(() -> AppException.notFound("Không tìm thấy Sprint ID: " + sprintId));
+        TechProject project = requireProject(sprint.getProjectId());
+        requireCanManageAgile(project.getId(), actor);
+        requireSprintEditable(sprint, "thêm Milestone");
+
+        if (req == null || req.getTitle() == null || req.getTitle().isBlank()) {
+            throw AppException.badRequest("Vui lòng nhập tên Milestone.");
+        }
+        int weight = req.getWeightPercent() != null ? req.getWeightPercent() : 0;
+        if (weight < 0 || weight > 100) {
+            throw AppException.badRequest("Trọng số Milestone phải nằm trong khoảng 0% - 100%.");
+        }
+        Integer curW = milestoneRepository.sumWeightPercentBySprintIdExcluding(sprintId, null);
+        int otherW = curW != null ? curW : 0;
+        if (otherW + weight > 100) {
+            throw AppException.badRequest("Tổng trọng số Milestone trong Sprint " + sprint.getSprintCode()
+                    + " không được vượt quá 100% (hiện các mốc khác chiếm " + otherW + "%, chỉ còn tối đa "
+                    + Math.max(0, 100 - otherW) + "%).");
+        }
+
+        milestoneRepository.save(TechProjectMilestone.builder()
+                .project(project)
+                .sprintId(sprintId)
+                .title(req.getTitle().trim())
+                .description(req.getDescription() != null && !req.getDescription().isBlank() ? req.getDescription().trim() : null)
+                .dueDate(req.getDueDate() != null ? req.getDueDate() : sprint.getEndDate())
+                .status(MilestoneStatus.NOT_STARTED)
+                .weightPercent(weight)
+                .completionPercent(0)
+                .createdBy(actorId)
+                .build());
+
+        broadcastSync("MILESTONE_CREATED", project.getId());
+        return getProjectSprintBoard(project.getId(), actorId).getSprints().stream()
+                .filter(s -> s.getId().equals(sprintId))
+                .findFirst().orElse(null);
+    }
+
+    @Transactional
+    public SprintViewDto updateSprintMilestone(Long milestoneId, SaveSprintMilestoneRequest req, Long actorId) {
+        User actor = requireUser(actorId);
+        TechProjectMilestone ms = milestoneRepository.findById(milestoneId)
+                .orElseThrow(() -> AppException.notFound("Không tìm thấy Milestone ID: " + milestoneId));
+        TechProject project = ms.getProject();
+        requireCanManageAgile(project.getId(), actor);
+        requireMilestoneSprintEditable(ms, "chỉnh sửa Milestone");
+
+        if (req == null || req.getTitle() == null || req.getTitle().isBlank()) {
+            throw AppException.badRequest("Tên Milestone không được để trống.");
+        }
+        int weight = req.getWeightPercent() != null ? req.getWeightPercent() : (ms.getWeightPercent() != null ? ms.getWeightPercent() : 0);
+        if (weight < 0 || weight > 100) {
+            throw AppException.badRequest("Trọng số Milestone phải nằm trong khoảng 0% - 100%.");
+        }
+        if (ms.getSprintId() != null) {
+            Integer curW = milestoneRepository.sumWeightPercentBySprintIdExcluding(ms.getSprintId(), milestoneId);
+            int otherW = curW != null ? curW : 0;
+            if (otherW + weight > 100) {
+                throw AppException.badRequest("Tổng trọng số Milestone trong Sprint không được vượt quá 100% (các mốc khác đã chiếm "
+                        + otherW + "%, chỉ còn tối đa " + Math.max(0, 100 - otherW) + "%).");
+            }
+        }
+
+        ms.setTitle(req.getTitle().trim());
+        ms.setDescription(req.getDescription() != null && !req.getDescription().isBlank() ? req.getDescription().trim() : null);
+        if (req.getDueDate() != null) ms.setDueDate(req.getDueDate());
+        ms.setWeightPercent(weight);
+        milestoneRepository.save(ms);
+
+        recalculateMilestoneAndSprintProgress(milestoneId);
+        broadcastSync("MILESTONE_UPDATED", project.getId());
+
+        Long spId = ms.getSprintId();
+        return getProjectSprintBoard(project.getId(), actorId).getSprints().stream()
+                .filter(s -> spId != null && s.getId().equals(spId))
+                .findFirst().orElse(null);
+    }
+
+    @Transactional
+    public void deleteSprintMilestone(Long milestoneId, Long actorId) {
+        User actor = requireUser(actorId);
+        TechProjectMilestone ms = milestoneRepository.findById(milestoneId)
+                .orElseThrow(() -> AppException.notFound("Không tìm thấy Milestone ID: " + milestoneId));
+        TechProject project = ms.getProject();
+        requireCanManageAgile(project.getId(), actor);
+        requireMilestoneSprintEditable(ms, "xóa Milestone");
+
+        List<TechMilestoneTask> msTasks = taskRepository.findByMilestoneIdOrderByIdAsc(milestoneId);
+        if (msTasks != null && !msTasks.isEmpty()) {
+            taskRepository.deleteAll(msTasks);
+        }
+        List<TechMilestoneDodItem> msDods = dodItemRepository.findByMilestoneIdOrderByCreatedAtAsc(milestoneId);
+        if (msDods != null && !msDods.isEmpty()) {
+            dodItemRepository.deleteAll(msDods);
+        }
+        milestoneRepository.delete(ms);
+
+        broadcastSync("MILESTONE_DELETED", project.getId());
+    }
+
     private record ProjectRichContext(
             String techStackText,
             String projectDescription,
@@ -1155,6 +1380,7 @@ public class TechSalesIntegrationService {
                 .orElseThrow(() -> AppException.notFound("Không tìm thấy Sprint ID: " + sprintId));
         TechProject project = requireProject(sprint.getProjectId());
         requireCanManageAgile(project.getId(), actor);
+        requireSprintEditable(sprint, "thêm Task vào Sprint");
 
         if (req == null || req.getMilestones() == null || req.getMilestones().isEmpty()) {
             throw AppException.badRequest("Danh sách Milestone/Task cần lưu không được để trống.");
@@ -1278,6 +1504,7 @@ public class TechSalesIntegrationService {
                 .orElseThrow(() -> AppException.notFound("Không tìm thấy Milestone ID: " + milestoneId));
         TechProject project = milestone.getProject();
         requireCanManageAgile(project.getId(), actor);
+        requireMilestoneSprintEditable(milestone, "cập nhật Checklist DoD");
 
         if (req == null || req.getItems() == null || req.getItems().isEmpty()) {
             throw AppException.badRequest("Danh sách tiêu chí DoD không được để trống.");
@@ -1359,6 +1586,7 @@ public class TechSalesIntegrationService {
                 .orElseThrow(() -> AppException.notFound("Không tìm thấy Milestone ID: " + milestoneId));
         TechProject project = milestone.getProject();
         requireCanManageAgile(project.getId(), actor);
+        requireMilestoneSprintEditable(milestone, "thêm Task");
 
         if (req == null || req.getTasks() == null || req.getTasks().isEmpty()) {
             throw AppException.badRequest("Danh sách Task không được để trống.");
@@ -1416,6 +1644,8 @@ public class TechSalesIntegrationService {
         TechMilestoneTask task = taskRepository.findById(taskId)
                 .orElseThrow(() -> AppException.notFound("Không tìm thấy Task ID: " + taskId));
         requireCanManageAgile(task.getProjectId(), actor);
+        milestoneRepository.findById(task.getMilestoneId())
+                .ifPresent(ms -> requireMilestoneSprintEditable(ms, "chỉnh sửa Task"));
 
         if (req.getTitle() != null && !req.getTitle().isBlank()) task.setTitle(req.getTitle().trim());
         if (req.getDescription() != null) task.setDescription(req.getDescription().trim());
@@ -1446,6 +1676,8 @@ public class TechSalesIntegrationService {
         TechMilestoneTask task = taskRepository.findById(taskId)
                 .orElseThrow(() -> AppException.notFound("Không tìm thấy Task ID: " + taskId));
         requireCanManageAgile(task.getProjectId(), actor);
+        milestoneRepository.findById(task.getMilestoneId())
+                .ifPresent(ms -> requireMilestoneSprintEditable(ms, "xóa Task"));
         Long msId = task.getMilestoneId();
         Long projectId = task.getProjectId();
         taskRepository.delete(task);
@@ -1522,6 +1754,8 @@ public class TechSalesIntegrationService {
         if (!isAssignee && !canManage) {
             throw AppException.forbidden("Chỉ kỹ sư được giao Task hoặc Tech Lead / Quản lý mới được cập nhật trạng thái.");
         }
+        milestoneRepository.findById(task.getMilestoneId())
+                .ifPresent(ms -> requireMilestoneSprintEditable(ms, "cập nhật trạng thái Task"));
 
         String next = req != null && req.getStatus() != null ? req.getStatus().trim().toUpperCase(Locale.ROOT) : "";
         if (!Set.of("TODO", "IN_PROGRESS", "IN_REVIEW", "DONE").contains(next)) {
@@ -1578,6 +1812,8 @@ public class TechSalesIntegrationService {
         TechMilestoneTask task = taskRepository.findById(taskId)
                 .orElseThrow(() -> AppException.notFound("Không tìm thấy Task ID: " + taskId));
         requireCanManageAgile(task.getProjectId(), actor);
+        milestoneRepository.findById(task.getMilestoneId())
+                .ifPresent(ms -> requireMilestoneSprintEditable(ms, "duyệt Task"));
 
         // Nguyên tắc 4 mắt (Quality Gate): Tech Lead / Quản lý không tự duyệt Task do chính mình được phân công
         boolean isTopGovernance = actor.getRole() == Role.ADMIN || actor.getRole() == Role.GIAM_DOC_PHONG_BAN;
@@ -1673,6 +1909,12 @@ public class TechSalesIntegrationService {
                     projectRepository.save(proj);
                 }
             }
+        } else if ((milestone.getCompletionPercent() != null && milestone.getCompletionPercent() > 0)
+                || milestone.getStatus() == MilestoneStatus.COMPLETED) {
+            milestone.setCompletionPercent(0);
+            milestone.setStatus(MilestoneStatus.NOT_STARTED);
+            milestone.setCompletedAt(null);
+            milestoneRepository.save(milestone);
         }
     }
 

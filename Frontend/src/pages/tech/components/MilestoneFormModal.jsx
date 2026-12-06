@@ -265,6 +265,18 @@ export default function MilestoneFormModal({
 
         {/* Form Body */}
         <form ref={formBodyRef} noValidate onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
+          {isEditing && (
+            <div role="alert" className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs space-y-1 leading-relaxed">
+              <div className="font-bold text-amber-900 flex items-center gap-1.5">
+                <ShieldAlert size={14} className="text-amber-600 shrink-0" />
+                <span>Cảnh báo ảnh hưởng dữ liệu khi sửa Milestone</span>
+              </div>
+              <p className="text-[11px] text-amber-900">
+                Thay đổi trọng số, hạn hoàn thành hoặc trạng thái mốc sẽ tự động tính lại % tiến độ Sprint / Dự án và ảnh hưởng tới các Task con, Checklist DoD cũng như lịch bàn giao với Phòng Kinh doanh.
+              </p>
+            </div>
+          )}
+
           {errorMessage && (
             <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
               <AlertCircle size={15} className="shrink-0 mt-0.5" />

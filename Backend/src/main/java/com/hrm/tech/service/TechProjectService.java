@@ -48,6 +48,12 @@ public class TechProjectService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hrm.chat.repository.ChatGroupRepository chatGroupRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hrm.chat.service.ChatGroupService chatGroupService;
+
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     @Transactional(readOnly = true)
@@ -228,6 +234,9 @@ public class TechProjectService {
                 "/employee/my-projects?tab=projects&projectId=" + project.getId()
         );
         broadcastProjectSync("MEMBER_ADDED", project.getId());
+        if (chatGroupService != null) {
+            chatGroupService.syncProjectMemberAdded(project.getId(), req.getUserId());
+        }
         return mapToMemberResponse(saved, user, newTotal);
     }
 
@@ -268,6 +277,9 @@ public class TechProjectService {
                             + ". Công suất cá nhân đã được hoàn trả về ghế chờ.",
                     "/employee/my-projects?tab=projects"
             );
+            if (chatGroupService != null) {
+                chatGroupService.syncProjectMemberRemoved(project.getId(), updated.getUserId());
+            }
         } else if (!Objects.equals(oldPercent, updated.getAllocationPercent()) || !Objects.equals(oldRole, updated.getProjectRole())) {
             sendTechNotification(
                     updated.getUserId(),
@@ -307,6 +319,9 @@ public class TechProjectService {
                 "/employee/my-projects?tab=projects"
         );
         broadcastProjectSync("MEMBER_REMOVED", project.getId());
+        if (chatGroupService != null) {
+            chatGroupService.syncProjectMemberRemoved(project.getId(), member.getUserId());
+        }
         log.info("[Tech] Đã cho nhân sự ID {} rời khỏi dự án {}", member.getUserId(), projectId);
     }
 
@@ -428,6 +443,10 @@ public class TechProjectService {
             pendingHours = penBd != null ? Math.round(penBd.doubleValue() * 100.0) / 100.0 : 0.0;
         }
 
+        Long chatGroupId = (chatGroupRepository != null && project.getId() != null)
+                ? chatGroupRepository.findByTechProjectId(project.getId()).map(com.hrm.chat.entity.ChatGroup::getId).orElse(null)
+                : null;
+
         return TechProjectResponse.builder()
                 .id(project.getId())
                 .projectCode(project.getProjectCode())
@@ -462,6 +481,7 @@ public class TechProjectService {
                 .dueSoonMilestonesCount(dueSoonMilestonesCount)
                 .totalApprovedHours(approvedHours)
                 .totalPendingHours(pendingHours)
+                .chatGroupId(chatGroupId)
                 .build();
     }
 

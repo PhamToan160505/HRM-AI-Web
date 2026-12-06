@@ -493,6 +493,29 @@ public final class TechSalesDtos {
     @Data
     @NoArgsConstructor
     @AllArgsConstructor
+    public static class UpdateSprintRequest {
+        private String name;
+        private String goal;
+        private Integer durationWeeks;
+        private LocalDate startDate;
+        private LocalDate endDate;
+        private BigDecimal plannedEffortDays;
+        private Boolean requiresClientAcceptance;
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class SaveSprintMilestoneRequest {
+        private String title;
+        private String description;
+        private LocalDate dueDate;
+        private Integer weightPercent;
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
     public static class CreateManualSprintRequest {
         private String name;
         private String goal;

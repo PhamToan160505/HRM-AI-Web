@@ -187,6 +187,59 @@ public class TechSalesIntegrationController {
                 "Đã khởi tạo Sprint mới thành công"));
     }
 
+    @PutMapping("/sprints/{sprintId}")
+    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    public ResponseEntity<ApiResponse<SprintViewDto>> updateSprint(
+            @PathVariable Long sprintId,
+            @RequestBody UpdateSprintRequest req,
+            @AuthenticationPrincipal CustomUserDetails currentUser) {
+        SprintViewDto res = techSalesService.updateSprint(sprintId, req, currentUser.getUserId());
+        broadcastCrossDeptSync("SPRINT", sprintId, "UPDATED", currentUser.getUserId());
+        return ResponseEntity.ok(ApiResponse.ok(res, "Đã cập nhật thông tin Sprint"));
+    }
+
+    @DeleteMapping("/sprints/{sprintId}")
+    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    public ResponseEntity<ApiResponse<Void>> deleteSprint(
+            @PathVariable Long sprintId,
+            @AuthenticationPrincipal CustomUserDetails currentUser) {
+        techSalesService.deleteSprint(sprintId, currentUser.getUserId());
+        broadcastCrossDeptSync("SPRINT", sprintId, "DELETED", currentUser.getUserId());
+        return ResponseEntity.ok(ApiResponse.ok(null, "Đã xóa Sprint khỏi lộ trình dự án"));
+    }
+
+    @PostMapping("/sprints/{sprintId}/milestones")
+    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    public ResponseEntity<ApiResponse<SprintViewDto>> createSprintMilestone(
+            @PathVariable Long sprintId,
+            @RequestBody SaveSprintMilestoneRequest req,
+            @AuthenticationPrincipal CustomUserDetails currentUser) {
+        SprintViewDto res = techSalesService.createSprintMilestone(sprintId, req, currentUser.getUserId());
+        broadcastCrossDeptSync("MILESTONE", sprintId, "CREATED", currentUser.getUserId());
+        return ResponseEntity.ok(ApiResponse.ok(res, "Đã thêm Milestone mới vào Sprint"));
+    }
+
+    @PutMapping("/milestones/{milestoneId}")
+    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    public ResponseEntity<ApiResponse<SprintViewDto>> updateSprintMilestone(
+            @PathVariable Long milestoneId,
+            @RequestBody SaveSprintMilestoneRequest req,
+            @AuthenticationPrincipal CustomUserDetails currentUser) {
+        SprintViewDto res = techSalesService.updateSprintMilestone(milestoneId, req, currentUser.getUserId());
+        broadcastCrossDeptSync("MILESTONE", milestoneId, "UPDATED", currentUser.getUserId());
+        return ResponseEntity.ok(ApiResponse.ok(res, "Đã cập nhật thông tin Milestone"));
+    }
+
+    @DeleteMapping("/milestones/{milestoneId}")
+    @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
+    public ResponseEntity<ApiResponse<Void>> deleteSprintMilestone(
+            @PathVariable Long milestoneId,
+            @AuthenticationPrincipal CustomUserDetails currentUser) {
+        techSalesService.deleteSprintMilestone(milestoneId, currentUser.getUserId());
+        broadcastCrossDeptSync("MILESTONE", milestoneId, "DELETED", currentUser.getUserId());
+        return ResponseEntity.ok(ApiResponse.ok(null, "Đã xóa Milestone khỏi Sprint"));
+    }
+
     @PostMapping("/sprints/{sprintId}/ai-suggest-tasks")
     @PreAuthorize("hasAnyRole('GIAM_DOC_PHONG_BAN', 'TRUONG_PHONG', 'NHAN_VIEN', 'ADMIN')")
     public ResponseEntity<ApiResponse<AiSuggestSprintTasksResponse>> aiSuggestTasksForSprint(

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -7,6 +7,7 @@ import {
   AlertCircle,
   Plus,
   Trash2,
+  Pencil,
   ListChecks,
   CheckSquare,
   Square,
@@ -15,10 +16,12 @@ import {
   Sparkles,
   Loader2,
   RefreshCw,
+  Lock,
 } from 'lucide-react';
 import api from '../../../services/api';
 import { useToast } from '../../../components/common/Toast';
 import { formatDateTimeVN } from '../techHelpers';
+import { ImpactWarningBox } from './SprintCrudImpactModals';
 
 export default function MilestoneDodModal({
   isOpen,
@@ -26,8 +29,10 @@ export default function MilestoneDodModal({
   projectId,
   milestone,
   canManage = false,
+  readOnly = false,
   onDodUpdated,
 }) {
+  const effectiveCanManage = canManage && !readOnly;
   const toast = useToast();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -47,8 +52,14 @@ export default function MilestoneDodModal({
   const [aiDraftItems, setAiDraftItems] = useState([]);
   const [aiError, setAiError] = useState('');
 
+  // Edit item modal state
+  const [editingItem, setEditingItem] = useState(null);
+  const [editForm, setEditForm] = useState({ title: '', description: '', isRequired: true });
+  const [savingEdit, setSavingEdit] = useState(false);
+
   // Delete item confirmation modal state
   const [deleteItemTarget, setDeleteItemTarget] = useState(null);
+  const [deleteAckChecked, setDeleteAckChecked] = useState(false);
   const [deletingItem, setDeletingItem] = useState(false);
 
   const fetchItems = useCallback(async () => {
@@ -76,10 +87,14 @@ export default function MilestoneDodModal({
       setAiDraftMeta(null);
       setAiDraftItems([]);
       setAiError('');
+      setEditingItem(null);
+      setDeleteItemTarget(null);
+      setDeleteAckChecked(false);
     }
   }, [isOpen, fetchItems]);
 
   const handleToggle = async (item) => {
+    if (readOnly) return;
     try {
       setTogglingId(item.id);
       const nextStatus = !item.isCompleted;
@@ -231,14 +246,56 @@ export default function MilestoneDodModal({
     }
   };
 
+  const openEditItem = (item) => {
+    if (!effectiveCanManage) return;
+    setEditingItem(item);
+    setEditForm({
+      title: item.title || '',
+      description: item.description || '',
+      isRequired: Boolean(item.isRequired),
+    });
+  };
+
+  const handleSaveEditItem = async (e) => {
+    e.preventDefault();
+    if (!editingItem || !editForm.title.trim()) {
+      toast?.show('Thiếu thông tin', 'Vui lòng nhập tên tiêu chí nghiệm thu DoD.', 'warning');
+      return;
+    }
+    try {
+      setSavingEdit(true);
+      const res = await api.put(
+        `/api/tech/projects/${projectId}/milestones/${milestone.id}/dod/${editingItem.id}`,
+        {
+          title: editForm.title.trim(),
+          description: editForm.description.trim(),
+          isRequired: Boolean(editForm.isRequired),
+        }
+      );
+      if (res.data?.data) {
+        setItems((prev) => prev.map((it) => (it.id === editingItem.id ? res.data.data : it)));
+      } else {
+        await fetchItems();
+      }
+      toast?.show('Đã cập nhật tiêu chí DoD', `Đã lưu thay đổi cho "${editForm.title.trim()}".`, 'success');
+      setEditingItem(null);
+      if (onDodUpdated) onDodUpdated();
+    } catch (err) {
+      toast?.show('Không thể cập nhật DoD', err.response?.data?.message || 'Đã có lỗi xảy ra', 'error');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
   const handleConfirmDeleteItem = async () => {
     if (!deleteItemTarget) return;
     try {
       setDeletingItem(true);
       await api.delete(`/api/tech/projects/${projectId}/milestones/${milestone.id}/dod/${deleteItemTarget.id}`);
       setItems((prev) => prev.filter((it) => it.id !== deleteItemTarget.id));
-      toast?.show('Đã xóa', 'Đã xóa tiêu chí DoD', 'info');
+      toast?.show('Đã xóa tiêu chí DoD', `Đã xóa "${deleteItemTarget.title}" và đồng bộ lại tiến độ Milestone.`, 'success');
       setDeleteItemTarget(null);
+      setDeleteAckChecked(false);
       if (onDodUpdated) onDodUpdated();
     } catch (err) {
       toast?.show('Lỗi', err.response?.data?.message || 'Không thể xóa tiêu chí DoD', 'error');
@@ -247,13 +304,103 @@ export default function MilestoneDodModal({
     }
   };
 
-  if (!isOpen || !milestone) return null;
-
   const totalCount = items.length;
   const completedCount = items.filter((i) => i.isCompleted).length;
   const requiredCount = items.filter((i) => i.isRequired).length;
   const uncompletedRequiredCount = items.filter((i) => i.isRequired && !i.isCompleted).length;
   const percent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+
+  const editImpactItems = useMemo(() => {
+    if (!editingItem) return [];
+    const list = [];
+    const wasReq = Boolean(editingItem.isRequired);
+    const nextReq = Boolean(editForm.isRequired);
+    const isDone = Boolean(editingItem.isCompleted);
+
+    if (!wasReq && nextReq) {
+      list.push(
+        isDone
+          ? `Chuyển sang "Bắt buộc (Hard Gate)": tiêu chí này hiện đã đạt, nhưng nếu về sau bị bỏ tích thì mốc "${milestone?.title || ''}" sẽ bị giữ ở tối đa 95% cho tới khi nghiệm thu lại.`
+          : `Chuyển từ "Khuyến nghị" sang "Bắt buộc (Hard Gate)" trên tiêu chí CHƯA ĐẠT: hệ thống sẽ kích hoạt chốt chặn Quality Gate, giữ mốc "${milestone?.title || ''}" tối đa 95% (nếu mốc đang 100% sẽ tự lùi về 95%) và tự động tính lại % tiến độ Sprint & Dự án.`
+      );
+    } else if (wasReq && !nextReq) {
+      if (requiredCount <= 1) {
+        list.push(
+          `Đây là tiêu chí Bắt buộc (Hard Gate) duy nhất của mốc — đổi sang "Khuyến nghị" sẽ làm Milestone không còn chốt chặn Quality Gate nào (chuẩn khuyến nghị tối thiểu 1 tiêu chí bắt buộc).`
+        );
+      }
+      if (!isDone && uncompletedRequiredCount === 1) {
+        list.push(
+          `Đây là tiêu chí Bắt buộc chưa đạt cuối cùng: đổi sang "Khuyến nghị" có thể lập tức mở khóa mốc "${milestone?.title || ''}" từ 95% lên 100% (Hoàn thành) và làm thay đổi % tiến độ Sprint & Dự án.`
+        );
+      } else {
+        list.push(
+          `Hạ mức từ "Bắt buộc" sang "Khuyến nghị" sẽ giảm điều kiện Quality Gate của mốc (còn ${Math.max(0, requiredCount - 1)} tiêu chí bắt buộc) và tự động đồng bộ lại tiến độ Milestone / Sprint.`
+        );
+      }
+    }
+
+    if (isDone) {
+      list.push(
+        `Tiêu chí này đã được xác nhận đạt (nghiệm thu bởi ${editingItem.completedByName || 'Kỹ sư'}). Nếu bạn chỉnh sửa phạm vi kiểm tra đáng kể, hãy cân nhắc bỏ tích để kiểm định lại nhằm bảo đảm hồ sơ nghiệm thu chính xác.`
+      );
+    }
+
+    if (list.length === 0) {
+      list.push(
+        `Chỉnh sửa tiêu chí DoD sẽ đồng bộ ngay trên Checklist nghiệm thu của mốc "${milestone?.title || ''}" tới toàn đội dự án và tự động kiểm tra lại điều kiện Quality Gate (95% ↔ 100%) của Milestone & Sprint.`
+      );
+    }
+    return list;
+  }, [editingItem, editForm.isRequired, milestone?.title, requiredCount, uncompletedRequiredCount]);
+
+  const deleteImpactAnalysis = useMemo(() => {
+    if (!deleteItemTarget) return null;
+    const list = [];
+    const nextTotal = Math.max(0, totalCount - 1);
+    const isReq = Boolean(deleteItemTarget.isRequired);
+    const isDone = Boolean(deleteItemTarget.isCompleted);
+
+    if (nextTotal < 3) {
+      list.push(
+        `Số lượng tiêu chí DoD của mốc "${milestone?.title || ''}" sẽ giảm từ ${totalCount} xuống ${nextTotal} (thấp hơn mức chuẩn khuyến nghị tối thiểu 3 tiêu chí DoD/Milestone).`
+      );
+    } else {
+      list.push(
+        `Xóa vĩnh viễn tiêu chí này khỏi mốc "${milestone?.title || ''}" (còn ${nextTotal} tiêu chí DoD) và tự động đồng bộ lại tỷ lệ hoàn thành DoD (${completedCount}/${totalCount} → ${isDone ? Math.max(0, completedCount - 1) : completedCount}/${nextTotal}).`
+      );
+    }
+
+    if (isReq) {
+      if (requiredCount <= 1) {
+        list.push(
+          `Cảnh báo Quality Gate: Đây là tiêu chí Bắt buộc (Hard Gate) DUY NHẤT — sau khi xóa, Milestone sẽ không còn ràng buộc bắt buộc nào trước khi nghiệm thu 100%.`
+        );
+      }
+      if (!isDone && uncompletedRequiredCount === 1) {
+        list.push(
+          `Tác động tiến độ trực tiếp: Đây là tiêu chí Bắt buộc chưa đạt cuối cùng — việc xóa có thể lập tức đẩy mốc từ 95% lên 100% (Hoàn thành) và làm thay đổi % tiến độ Sprint & Dự án!`
+        );
+      } else {
+        list.push(
+          `Đây là tiêu chí Bắt buộc (Hard Gate): việc xóa sẽ làm thay đổi điều kiện nghiệm thu Quality Gate của mốc và đồng bộ lại tiến độ Sprint.`
+        );
+      }
+    }
+
+    if (isDone) {
+      list.push(
+        `Tiêu chí đã được nghiệm thu đạt bởi ${deleteItemTarget.completedByName || 'Kỹ sư'} — xóa sẽ làm mất vĩnh viễn lịch sử xác nhận tiêu chí này trên hồ sơ bàn giao của Milestone.`
+      );
+    }
+
+    return {
+      items: list,
+      requireAck: isReq || isDone || nextTotal < 3,
+    };
+  }, [deleteItemTarget, totalCount, completedCount, requiredCount, uncompletedRequiredCount, milestone?.title]);
+
+  if (!isOpen || !milestone) return null;
 
   const hasDraftMode = Boolean(aiDraftMeta) || loadingAiDod;
   const validDraftCount = aiDraftItems.filter((d) => d.title && d.title.trim()).length;
@@ -346,6 +493,15 @@ export default function MilestoneDodModal({
                 />
               </div>
 
+              {readOnly && (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-[11px] font-semibold text-emerald-900 flex items-center gap-1.5">
+                  <Lock size={12} className="text-emerald-700 shrink-0" />
+                  <span>
+                    Sprint chứa Milestone này đã khóa nghiệm thu — Checklist DoD đang ở chế độ chỉ xem, không thể thêm, xóa hay đổi trạng thái.
+                  </span>
+                </div>
+              )}
+
               {uncompletedRequiredCount > 0 && (
                 <p className="text-[11px] text-amber-700 flex items-center gap-1">
                   <AlertCircle size={12} className="shrink-0" />
@@ -372,7 +528,7 @@ export default function MilestoneDodModal({
                       Dùng <strong>AI đề xuất DoD</strong> để tự động tạo 3–5 tiêu chí bám sát tài liệu BRD/SRS, Tech Stack &amp; nội dung mốc (tối thiểu 3 DoD, có tiêu chí Bắt buộc), hoặc tự nhập thủ công.
                     </p>
                   </div>
-                  {canManage && (
+                  {effectiveCanManage && (
                     <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                       <button
                         type="button"
@@ -407,10 +563,18 @@ export default function MilestoneDodModal({
                       <div className="flex items-start gap-3 flex-1 min-w-0">
                         <button
                           type="button"
-                          disabled={togglingId === item.id}
+                          disabled={readOnly || togglingId === item.id}
                           onClick={() => handleToggle(item)}
-                          className="mt-0.5 text-slate-400 hover:text-blue-600 transition cursor-pointer shrink-0 disabled:opacity-50"
-                          title={item.isCompleted ? 'Bỏ đánh dấu hoàn thành' : 'Đánh dấu đã hoàn thành'}
+                          className={`mt-0.5 text-slate-400 transition shrink-0 disabled:opacity-60 ${
+                            readOnly ? 'cursor-not-allowed' : 'hover:text-blue-600 cursor-pointer'
+                          }`}
+                          title={
+                            readOnly
+                              ? 'Sprint đã khóa nghiệm thu — không thể thay đổi DoD'
+                              : item.isCompleted
+                                ? 'Bỏ đánh dấu hoàn thành'
+                                : 'Đánh dấu đã hoàn thành'
+                          }
                         >
                           {item.isCompleted ? (
                             <CheckSquare size={18} className="text-emerald-600" />
@@ -455,15 +619,30 @@ export default function MilestoneDodModal({
                         </div>
                       </div>
 
-                      {canManage && (
-                        <button
-                          type="button"
-                          onClick={() => setDeleteItemTarget(item)}
-                          className="p-1.5 text-slate-300 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer shrink-0"
-                          title="Xóa tiêu chí"
-                        >
-                          <Trash2 size={13} />
-                        </button>
+                      {effectiveCanManage && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openEditItem(item)}
+                            className="p-1.5 text-slate-400 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                            title="Sửa tiêu chí DoD"
+                            aria-label={`Sửa tiêu chí ${item.title}`}
+                          >
+                            <Pencil size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteAckChecked(false);
+                              setDeleteItemTarget(item);
+                            }}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                            title="Xóa tiêu chí DoD"
+                            aria-label={`Xóa tiêu chí ${item.title}`}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
                       )}
                     </div>
                   ))}
@@ -724,7 +903,7 @@ export default function MilestoneDodModal({
 
             {/* Footer */}
             <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
-              {canManage ? (
+              {effectiveCanManage ? (
                 <div className="flex flex-wrap items-center gap-2">
                   {!hasDraftMode && (
                     <button
@@ -766,12 +945,12 @@ export default function MilestoneDodModal({
         document.body
       )}
 
-      {/* Delete DoD Item Confirmation Modal */}
-      {deleteItemTarget &&
+      {/* Edit DoD Item Modal (kèm cảnh báo ảnh hưởng Quality Gate & Tiến độ) */}
+      {editingItem &&
         createPortal(
           <div
             data-tech-modal="true"
-            className="fixed inset-0 z-[10010] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto animate-in fade-in"
+            className="fixed inset-0 z-[10010] flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-xs overflow-y-auto"
           >
             <motion.div
               role="dialog"
@@ -780,38 +959,175 @@ export default function MilestoneDodModal({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 border border-slate-200 space-y-4 my-auto"
+              className="bg-white rounded-2xl shadow-2xl w-full max-w-lg border border-slate-200 overflow-hidden my-auto"
             >
-              <div className="flex items-start gap-3.5">
-                <div className="w-11 h-11 rounded-2xl bg-rose-50 text-rose-600 border border-rose-100 flex items-center justify-center shrink-0">
-                  <Trash2 size={20} />
+              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                    <Pencil size={15} className="text-[#0F2557]" />
+                    <span>Chỉnh sửa tiêu chí DoD</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-500 truncate">Mốc: {milestone.title}</p>
                 </div>
-                <div className="space-y-1">
-                  <h3 className="text-sm font-bold text-slate-900">Xác nhận xóa tiêu chí DoD</h3>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Bạn có chắc chắn muốn xóa tiêu chí{' '}
-                    <strong className="text-slate-900">{deleteItemTarget.title}</strong> khỏi mốc tiến độ này không? Thao tác này không thể hoàn tác.
-                  </p>
-                </div>
+                <button
+                  type="button"
+                  disabled={savingEdit}
+                  onClick={() => setEditingItem(null)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer"
+                  aria-label="Đóng"
+                >
+                  <X size={17} />
+                </button>
               </div>
 
-              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <form onSubmit={handleSaveEditItem} className="p-5 space-y-3.5 text-xs">
+                <ImpactWarningBox
+                  tone="amber"
+                  title="Cảnh báo ảnh hưởng dữ liệu khi sửa tiêu chí DoD"
+                  items={editImpactItems}
+                />
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Tên tiêu chí nghiệm thu *</label>
+                  <input
+                    required
+                    maxLength={255}
+                    value={editForm.title}
+                    onChange={(e) => setEditForm((p) => ({ ...p, title: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-semibold focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none"
+                    placeholder="VD: Đạt độ phủ Unit Test ≥ 80%..."
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Mô tả hướng dẫn kiểm tra</label>
+                  <textarea
+                    rows={3}
+                    value={editForm.description}
+                    onChange={(e) => setEditForm((p) => ({ ...p, description: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none"
+                    placeholder="Mô tả chi tiết cách kiểm tra, công cụ đo lường hoặc bằng chứng đạt..."
+                  />
+                </div>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={editForm.isRequired}
+                    onChange={(e) => setEditForm((p) => ({ ...p, isRequired: e.target.checked }))}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                  />
+                  <span className="text-[11.5px] font-semibold text-slate-800 leading-snug">
+                    Bắt buộc phải đạt (Hard Gate) mới được nghiệm thu hoàn thành 100% mốc tiến độ
+                  </span>
+                </label>
+
+                <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                  <button
+                    type="button"
+                    disabled={savingEdit}
+                    onClick={() => setEditingItem(null)}
+                    className="px-4 py-2 rounded-xl border border-slate-300 font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingEdit}
+                    className="px-4 py-2 rounded-xl bg-[#0F2557] hover:bg-blue-900 text-white font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {savingEdit ? 'Đang lưu...' : 'Lưu thay đổi DoD'}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>,
+          document.body
+        )}
+
+      {/* Delete DoD Item Confirmation Modal (kèm cảnh báo ảnh hưởng Quality Gate & Tiến độ) */}
+      {deleteItemTarget && deleteImpactAnalysis &&
+        createPortal(
+          <div
+            data-tech-modal="true"
+            className="fixed inset-0 z-[10010] flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-xs overflow-y-auto animate-in fade-in"
+          >
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-2xl shadow-2xl w-full max-w-lg border border-rose-200 overflow-hidden my-auto"
+            >
+              <div className="px-5 py-4 bg-rose-50 border-b border-rose-200 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-extrabold text-rose-900 flex items-center gap-1.5">
+                    <Trash2 size={15} className="text-rose-600 shrink-0" />
+                    <span>Xác nhận xóa tiêu chí DoD</span>
+                  </h3>
+                  <p className="text-[11px] text-rose-700 font-semibold truncate mt-0.5">
+                    {deleteItemTarget.title}
+                  </p>
+                </div>
                 <button
                   type="button"
                   disabled={deletingItem}
-                  onClick={() => setDeleteItemTarget(null)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer"
+                  onClick={() => {
+                    setDeleteItemTarget(null);
+                    setDeleteAckChecked(false);
+                  }}
+                  className="p-1.5 text-rose-400 hover:text-rose-700 rounded-lg hover:bg-rose-100 cursor-pointer"
+                  aria-label="Đóng"
                 >
-                  Hủy bỏ
+                  <X size={17} />
                 </button>
-                <button
-                  type="button"
-                  disabled={deletingItem}
-                  onClick={handleConfirmDeleteItem}
-                  className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs transition cursor-pointer disabled:opacity-50"
-                >
-                  {deletingItem ? 'Đang xóa...' : 'Xác nhận xóa'}
-                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs">
+                <ImpactWarningBox
+                  tone="rose"
+                  title="Cảnh báo ảnh hưởng dữ liệu liên quan (không thể hoàn tác)"
+                  items={deleteImpactAnalysis.items}
+                />
+
+                {deleteImpactAnalysis.requireAck && (
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={deleteAckChecked}
+                      onChange={(e) => setDeleteAckChecked(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                    />
+                    <span className="text-[11.5px] font-semibold text-slate-800 leading-snug">
+                      Tôi đã đọc kỹ các ảnh hưởng dữ liệu nêu trên và xác nhận vẫn muốn xóa tiêu chí DoD này.
+                    </span>
+                  </label>
+                )}
+
+                <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    disabled={deletingItem}
+                    onClick={() => {
+                      setDeleteItemTarget(null);
+                      setDeleteAckChecked(false);
+                    }}
+                    className="px-4 py-2 text-xs font-bold text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-xl transition cursor-pointer"
+                  >
+                    Hủy bỏ
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingItem || (deleteImpactAnalysis.requireAck && !deleteAckChecked)}
+                    onClick={handleConfirmDeleteItem}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <Trash2 size={13} />
+                    <span>{deletingItem ? 'Đang xóa...' : 'Xác nhận xóa DoD'}</span>
+                  </button>
+                </div>
               </div>
             </motion.div>
           </div>,
