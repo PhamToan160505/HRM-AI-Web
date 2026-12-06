@@ -1,8 +1,24 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { MessageSquare, X, Send, User, Bot, Loader2 } from 'lucide-react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { MessageSquare, X, Send, User, Bot, Loader2, Trash2, RotateCcw } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { useAuth } from '../../context/AuthContext';
 import { default as api, apiAi } from '../../services/api';
+
+const MANAGER_SUGGESTIONS = [
+  'Phòng tôi có bao nhiêu dự án đang triển khai?',
+  'Phòng tôi có bao nhiêu nhân sự?',
+  'Hôm nay phòng tôi có mấy người đi làm?',
+  'Báo cáo lương tháng này đã duyệt chưa?',
+  'Quy trình duyệt yêu cầu tuyển dụng?',
+];
+
+const EMPLOYEE_SUGGESTIONS = [
+  'Dự án và task của tôi',
+  'Chấm công tháng này của tôi',
+  'Trạng thái đơn từ của tôi',
+  'Phòng tôi có bao nhiêu người?',
+  'Chức năng chính của hệ thống là gì?',
+];
 
 const ChatWidget = () => {
   const { user } = useAuth();
@@ -10,163 +26,274 @@ const ChatWidget = () => {
   const [messages, setMessages] = useState([]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const messagesContainerRef = useRef(null);
   const messagesEndRef = useRef(null);
+  const pendingInstantScrollRef = useRef(false);
+  const currentUserId = user?.userId ?? user?.id;
 
-  const SUGGESTIONS = [
-    "Phòng tôi có bao nhiêu người?",
-    "Báo cáo lương tháng này đã duyệt chưa?",
-    "Chức năng chính của hệ thống là gì?",
-    "Quy trình duyệt yêu cầu tuyển dụng?"
-  ];
-
-  // Lấy lịch sử chat khi mở widget
-  useEffect(() => {
-    if (isOpen && messages.length === 0 && user) {
-      fetchHistory();
+  const scrollToBottom = useCallback((instant = false) => {
+    const container = messagesContainerRef.current;
+    if (!container) {
+      messagesEndRef.current?.scrollIntoView({ behavior: instant ? 'auto' : 'smooth' });
+      return;
     }
-  }, [isOpen, user]);
+    if (instant) {
+      container.scrollTop = container.scrollHeight;
+      requestAnimationFrame(() => {
+        if (messagesContainerRef.current) {
+          messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
+        }
+        requestAnimationFrame(() => {
+          if (messagesContainerRef.current) {
+            messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
+          }
+        });
+      });
+    } else {
+      container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+    }
+  }, []);
 
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages, isLoading]);
-
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
-
-  const fetchHistory = async () => {
+  const fetchHistory = useCallback(async () => {
     try {
       const res = await api.get('/api/chat/history');
-      if (res.data.success) {
-        setMessages(res.data.data);
+      if (res.data?.success) {
+        pendingInstantScrollRef.current = true;
+        setMessages(res.data.data || []);
       }
     } catch (err) {
       console.error('Lỗi khi lấy lịch sử chat', err);
     }
+  }, []);
+
+  // Reset hội thoại khi đổi tài khoản đăng nhập
+  useEffect(() => {
+    setMessages([]);
+  }, [currentUserId]);
+
+  useEffect(() => {
+    if (isOpen && user && messages.length === 0) {
+      fetchHistory();
+    }
+  }, [isOpen, user, messages.length, fetchHistory]);
+
+  // Tự động cuộn ngay xuống dòng chat mới nhất khi mở Chatbot hoặc khi lịch sử vừa tải xong
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const instant = pendingInstantScrollRef.current;
+    pendingInstantScrollRef.current = false;
+    scrollToBottom(instant);
+  }, [isOpen, messages, isLoading, scrollToBottom]);
+
+  const sendMessageText = useCallback(
+    async (rawText) => {
+      const text = String(rawText || '').trim();
+      if (!text || isLoading) return;
+
+      const userMessage = {
+        role: 'user',
+        content: text,
+        createdAt: new Date().toISOString(),
+      };
+
+      setMessages((prev) => [...prev, userMessage]);
+      setInputValue('');
+      setIsLoading(true);
+
+      try {
+        const res = await apiAi.post('/api/chat/ask', { message: text });
+        if (res.data?.success) {
+          const content = res.data.data || '';
+          const isFallback =
+            Boolean(res.data.fallback) ||
+            res.data.source === 'FALLBACK' ||
+            String(content).includes('Chế độ dự phòng cục bộ');
+          const botMessage = {
+            role: 'model',
+            content,
+            createdAt: new Date().toISOString(),
+            isFallback,
+          };
+          setMessages((prev) => [...prev, botMessage]);
+        } else {
+          throw new Error(res.data?.message || 'Yêu cầu thất bại');
+        }
+      } catch {
+        const errorMessage = {
+          role: 'model',
+          content:
+            'Không thể kết nối máy chủ HRM AI lúc này. Bạn hãy kiểm tra kết nối mạng hoặc bấm **Thử lại** sau ít giây nhé.',
+          createdAt: new Date().toISOString(),
+          isError: true,
+          retryText: text,
+        };
+        setMessages((prev) => [...prev, errorMessage]);
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [isLoading]
+  );
+
+  const handleSendMessage = (e) => {
+    e.preventDefault();
+    sendMessageText(inputValue);
   };
 
-  const handleSendMessage = async (e) => {
-    e.preventDefault();
-    if (!inputValue.trim()) return;
-
-    const userMessage = {
-      role: 'user',
-      content: inputValue,
-      createdAt: new Date().toISOString(),
-    };
-
-    setMessages((prev) => [...prev, userMessage]);
-    setInputValue('');
-    setIsLoading(true);
-
+  const handleClearHistory = async () => {
+    if (clearing || isLoading || messages.length === 0) return;
+    setClearing(true);
     try {
-      const res = await apiAi.post('/api/chat/ask', { message: userMessage.content });
-      if (res.data.success) {
-        const botMessage = {
-          role: 'model',
-          content: res.data.data,
-          createdAt: new Date().toISOString(),
-        };
-        setMessages((prev) => [...prev, botMessage]);
-      }
+      await api.delete('/api/chat/history');
+      setMessages([]);
     } catch (err) {
-      const errorMessage = {
-        role: 'model',
-        content: 'Xin lỗi, tôi đang gặp sự cố kết nối. Vui lòng thử lại sau!',
-        createdAt: new Date().toISOString(),
-        isError: true
-      };
-      setMessages((prev) => [...prev, errorMessage]);
+      console.error('Lỗi xóa lịch sử chat', err);
     } finally {
-      setIsLoading(false);
+      setClearing(false);
     }
   };
 
-  const handleSuggestionClick = (text) => {
-    setInputValue(text);
-    // Tự động submit sau khi set state một chút để đảm bảo input nhận giá trị
-    setTimeout(() => {
-      const formEvent = new Event('submit', { cancelable: true, bubbles: true });
-      document.getElementById('chat-form').dispatchEvent(formEvent);
-    }, 50);
-  };
+  const suggestions =
+    user?.role === 'TRUONG_PHONG' ||
+    user?.role === 'GIAM_DOC_PHONG_BAN' ||
+    user?.role === 'CEO' ||
+    user?.role === 'ADMIN'
+      ? MANAGER_SUGGESTIONS
+      : EMPLOYEE_SUGGESTIONS;
 
-  if (!user) return null; // Chỉ hiển thị khi đã đăng nhập
+  if (!user) return null;
 
   return (
     <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end">
       {/* Cửa sổ Chat */}
       {isOpen && (
-        <div className="w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col mb-4 transition-all duration-300 ease-in-out h-[500px] max-h-[80vh]">
+        <div className="w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col mb-4 h-[520px] max-h-[82vh]">
           {/* Header */}
-          <div className="bg-blue-600 text-white p-4 flex justify-between items-center shadow-md z-10">
-            <div className="flex items-center space-x-2">
-              <div className="p-1.5 bg-white/20 rounded-lg">
-                <Bot size={20} className="text-white" />
+          <div className="bg-[#0F2557] text-white px-4 py-3.5 flex justify-between items-center shadow-sm z-10">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="size-8 bg-white/15 rounded-xl flex items-center justify-center shrink-0">
+                <Bot size={18} className="text-white" />
               </div>
-              <div>
-                <h3 className="font-semibold text-sm">HRM AI Assistant</h3>
-                <p className="text-xs text-blue-100 opacity-90">Sẵn sàng hỗ trợ bạn</p>
+              <div className="min-w-0">
+                <h3 className="font-bold text-sm leading-tight truncate">HRM AI Assistant</h3>
+                <p className="text-[11px] text-blue-200 truncate">Trợ lý nhân sự & dữ liệu cá nhân</p>
               </div>
             </div>
-            <button 
-              onClick={() => setIsOpen(false)}
-              className="p-1 hover:bg-white/20 rounded-full transition-colors"
-            >
-              <X size={20} />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              {messages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearHistory}
+                  disabled={clearing || isLoading}
+                  title="Xóa lịch sử trò chuyện"
+                  aria-label="Xóa lịch sử trò chuyện"
+                  className="p-1.5 hover:bg-white/15 rounded-lg transition-colors cursor-pointer disabled:opacity-40"
+                >
+                  <Trash2 size={15} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                aria-label="Đóng cửa sổ trợ lý AI"
+                className="p-1.5 hover:bg-white/15 rounded-lg transition-colors cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
           </div>
 
           {/* Messages Area */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50">
+          <div
+            ref={messagesContainerRef}
+            className="flex-1 overflow-y-auto p-4 space-y-3.5 bg-slate-50 custom-scrollbar"
+          >
             {messages.length === 0 && !isLoading && (
-              <div className="text-center text-slate-400 text-sm mt-10">
-                <Bot size={40} className="mx-auto mb-2 opacity-50" />
-                <p>Xin chào {user.hoTen}!</p>
-                <p>Tôi có thể giúp gì cho bạn hôm nay?</p>
+              <div className="text-center text-slate-500 text-xs mt-8 px-4 space-y-2">
+                <div className="size-11 rounded-2xl bg-blue-50 text-[#0F2557] border border-blue-100 mx-auto flex items-center justify-center">
+                  <Bot size={22} />
+                </div>
+                <p className="font-bold text-slate-800 text-sm">Xin chào {user.hoTen}!</p>
+                <p className="leading-relaxed text-slate-500">
+                  Hỏi tôi về nhân sự phòng ban, báo cáo lương, chấm công, đơn từ, dự án & quy trình HRM AI.
+                </p>
               </div>
             )}
-            
+
             {messages.map((msg, idx) => {
               const isUser = msg.role === 'user';
+              const isFallback =
+                !isUser &&
+                (Boolean(msg.isFallback) ||
+                  String(msg.content || '').includes('Chế độ dự phòng cục bộ'));
               return (
                 <div key={idx} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
-                  <div className={`flex max-w-[85%] ${isUser ? 'flex-row-reverse' : 'flex-row'} items-end gap-2`}>
-                    <div className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${isUser ? 'bg-slate-200' : 'bg-blue-100 text-blue-600'}`}>
-                      {isUser ? <User size={14} className="text-slate-500" /> : <Bot size={14} />}
-                    </div>
-                    <div 
-                      className={`px-4 py-2 rounded-2xl text-sm shadow-sm ${
-                        isUser 
-                          ? 'bg-blue-600 text-white rounded-br-sm' 
-                          : msg.isError 
-                            ? 'bg-red-50 text-red-600 border border-red-100 rounded-bl-sm'
-                            : 'bg-white border border-slate-100 text-slate-700 rounded-bl-sm'
+                  <div className={`flex max-w-[88%] ${isUser ? 'flex-row-reverse' : 'flex-row'} items-end gap-2`}>
+                    <div
+                      className={`size-6 rounded-full flex items-center justify-center shrink-0 ${
+                        isUser
+                          ? 'bg-slate-200 text-slate-600'
+                          : 'bg-blue-100 text-[#0F2557] border border-blue-200/70'
                       }`}
                     >
-                      {isUser ? (
-                        msg.content
-                      ) : (
-                        <div className="prose prose-sm max-w-none prose-p:my-1 prose-ul:my-1">
-                          <ReactMarkdown>{msg.content}</ReactMarkdown>
+                      {isUser ? <User size={13} /> : <Bot size={13} />}
+                    </div>
+                    <div
+                      className={`px-3.5 py-2.5 rounded-2xl text-[13px] shadow-2xs space-y-1.5 ${
+                        isUser
+                          ? 'bg-[#0F2557] text-white rounded-br-sm'
+                          : msg.isError
+                            ? 'bg-rose-50 text-rose-700 border border-rose-200 rounded-bl-sm'
+                            : 'bg-white border border-slate-200/80 text-slate-800 rounded-bl-sm'
+                      }`}
+                    >
+                      {isFallback && (
+                        <div className="flex items-center">
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-semibold">
+                            Chế độ dự phòng cục bộ
+                          </span>
                         </div>
+                      )}
+
+                      {isUser ? (
+                        <span className="whitespace-pre-wrap break-words">{msg.content}</span>
+                      ) : (
+                        <div className="prose prose-sm max-w-none text-[13px] leading-relaxed prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-hr:my-2 prose-strong:text-slate-900">
+                          <ReactMarkdown>{msg.content || ''}</ReactMarkdown>
+                        </div>
+                      )}
+
+                      {msg.isError && msg.retryText && (
+                        <button
+                          type="button"
+                          onClick={() => sendMessageText(msg.retryText)}
+                          disabled={isLoading}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-rose-700 hover:bg-rose-100/60 text-[11px] font-bold transition-colors cursor-pointer"
+                        >
+                          <RotateCcw size={11} />
+                          <span>Thử lại</span>
+                        </button>
                       )}
                     </div>
                   </div>
                 </div>
               );
             })}
-            
+
             {isLoading && (
               <div className="flex justify-start">
                 <div className="flex flex-row items-end gap-2">
-                  <div className="w-6 h-6 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center shrink-0">
-                    <Bot size={14} />
+                  <div className="size-6 rounded-full bg-blue-100 text-[#0F2557] border border-blue-200/70 flex items-center justify-center shrink-0">
+                    <Bot size={13} />
                   </div>
-                  <div className="px-4 py-3 bg-white border border-slate-100 rounded-2xl rounded-bl-sm shadow-sm flex items-center gap-1">
-                    <div className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-bounce [animation-delay:-0.3s]"></div>
-                    <div className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-bounce [animation-delay:-0.15s]"></div>
-                    <div className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-bounce"></div>
+                  <div className="px-3.5 py-2.5 bg-white border border-slate-200/80 rounded-2xl rounded-bl-sm shadow-2xs flex items-center gap-1.5 text-xs text-slate-500">
+                    <span className="inline-flex gap-0.5">
+                      <span className="size-1.5 bg-[#1E3A8A] rounded-full animate-pulse" />
+                      <span className="size-1.5 bg-[#1E3A8A] rounded-full animate-pulse [animation-delay:150ms]" />
+                      <span className="size-1.5 bg-[#1E3A8A] rounded-full animate-pulse [animation-delay:300ms]" />
+                    </span>
+                    <span>Đang tổng hợp...</span>
                   </div>
                 </div>
               </div>
@@ -175,22 +302,22 @@ const ChatWidget = () => {
           </div>
 
           {/* Input Area */}
-          <div className="bg-white border-t border-slate-100 flex flex-col">
-            {/* Suggestions */}
+          <div className="bg-white border-t border-slate-200 flex flex-col">
             {messages.length === 0 && !isLoading && (
-              <div className="flex gap-2 overflow-x-auto p-2 scrollbar-hide border-b border-slate-50">
-                {SUGGESTIONS.map((sug, i) => (
+              <div className="flex gap-1.5 overflow-x-auto px-3 py-2 border-b border-slate-100">
+                {suggestions.map((sug, i) => (
                   <button
                     key={i}
-                    onClick={() => handleSuggestionClick(sug)}
-                    className="whitespace-nowrap px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-full text-xs transition-colors border border-blue-100"
+                    type="button"
+                    onClick={() => sendMessageText(sug)}
+                    className="whitespace-nowrap px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-[#0F2557] rounded-full text-[11px] font-semibold transition-colors border border-blue-200/70 cursor-pointer shrink-0"
                   >
                     {sug}
                   </button>
                 ))}
               </div>
             )}
-            
+
             <div className="p-3">
               <form id="chat-form" onSubmit={handleSendMessage} className="flex gap-2">
                 <input
@@ -198,15 +325,16 @@ const ChatWidget = () => {
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
                   placeholder="Nhập câu hỏi của bạn..."
-                  className="flex-1 bg-slate-50 border border-slate-200 text-sm rounded-full px-4 py-2 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all"
+                  className="flex-1 bg-slate-50 border border-slate-200 text-xs sm:text-sm rounded-full px-4 py-2 focus:outline-none focus:bg-white focus:border-[#1E3A8A] focus:ring-2 focus:ring-blue-500/15 transition-colors"
                   disabled={isLoading}
                 />
                 <button
                   type="submit"
                   disabled={!inputValue.trim() || isLoading}
-                  className="w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0 disabled:bg-slate-300 disabled:cursor-not-allowed hover:bg-blue-700 transition-colors shadow-sm"
+                  aria-label="Gửi tin nhắn"
+                  className="size-10 rounded-full bg-[#0F2557] text-white flex items-center justify-center shrink-0 disabled:bg-slate-300 disabled:cursor-not-allowed hover:bg-[#1E3A8A] transition-colors shadow-xs cursor-pointer"
                 >
-                  {isLoading ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} className="ml-1" />}
+                  {isLoading ? <Loader2 size={17} className="animate-spin" /> : <Send size={16} />}
                 </button>
               </form>
             </div>
@@ -217,11 +345,16 @@ const ChatWidget = () => {
       {/* Bong bóng nổi (FAB) */}
       {!isOpen && (
         <button
-          onClick={() => setIsOpen(true)}
-          className="w-14 h-14 bg-blue-600 text-white rounded-full flex items-center justify-center shadow-lg hover:bg-blue-700 hover:scale-105 transition-all duration-200 group relative"
+          type="button"
+          onClick={() => {
+            pendingInstantScrollRef.current = true;
+            setIsOpen(true);
+          }}
+          aria-label="Mở HRM AI Assistant"
+          className="size-14 bg-[#0F2557] text-white rounded-full flex items-center justify-center shadow-lg hover:bg-[#1E3A8A] hover:scale-105 transition-all duration-200 relative cursor-pointer"
         >
-          <MessageSquare size={26} className="group-hover:animate-pulse" />
-          <span className="absolute -top-1 -right-1 w-3 h-3 bg-red-500 rounded-full border-2 border-white"></span>
+          <MessageSquare size={24} />
+          <span className="absolute -top-0.5 -right-0.5 size-3 bg-emerald-400 rounded-full border-2 border-white" />
         </button>
       )}
     </div>

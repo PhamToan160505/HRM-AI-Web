@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Layers,
@@ -6,7 +6,6 @@ import {
   Plus,
   Flag,
   CheckCircle2,
-  XCircle,
   Send,
   Clock,
   ListChecks,
@@ -20,6 +19,7 @@ import {
   Play,
   RotateCcw,
   Pencil,
+  Lock,
 } from 'lucide-react';
 import api from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
@@ -28,6 +28,12 @@ import useRealtimeSync from '../../../hooks/useRealtimeSync';
 import { formatDateVN, formatHours, PROJECT_ROLES, isValidHttpUrl } from '../techHelpers';
 import AiTaskSuggestionModal from './AiTaskSuggestionModal';
 import AiSprintTasksSuggestionModal from './AiSprintTasksSuggestionModal';
+import {
+  EditSprintModal,
+  SaveSprintMilestoneModal,
+  ConfirmDeleteAgileItemModal,
+  ImpactWarningBox,
+} from './SprintCrudImpactModals';
 
 const SPRINT_STATUS_META = {
   PLANNED: { label: 'Kế hoạch', badge: 'bg-slate-100 text-slate-700 border-slate-200' },
@@ -120,6 +126,11 @@ export default function ProjectSprintsBoard({
   const [handoverNote, setHandoverNote] = useState('');
   const [demoUrl, setDemoUrl] = useState('');
 
+  // CRUD & Impact Analysis Modals (Sprint / Milestone / Delete)
+  const [editingSprint, setEditingSprint] = useState(null);
+  const [milestoneModal, setMilestoneModal] = useState(null); // { mode: 'create' | 'edit', sprint, milestone? }
+  const [deleteTarget, setDeleteTarget] = useState(null); // { type: 'SPRINT' | 'MILESTONE' | 'TASK', sprint, milestone?, task? }
+
   const loadBoard = useCallback(
     async (silent = false) => {
       if (!projectId) return;
@@ -147,6 +158,9 @@ export default function ProjectSprintsBoard({
       aiSprint ||
       manualTaskMs ||
       editingTask ||
+      editingSprint ||
+      milestoneModal ||
+      deleteTarget ||
       isNewSprintOpen ||
       reviewModal ||
       submitTaskModal ||
@@ -192,8 +206,8 @@ export default function ProjectSprintsBoard({
     }
   };
 
-  const openEditTask = (ms, task) => {
-    setEditingTask({ task, milestoneTitle: ms?.title || '' });
+  const openEditTask = (sp, ms, task) => {
+    setEditingTask({ task, milestone: ms, sprint: sp, milestoneTitle: ms?.title || '' });
     setEditTaskForm({
       title: task.title || '',
       description: task.description || '',
@@ -204,6 +218,66 @@ export default function ProjectSprintsBoard({
       assigneeId: task.assigneeId ? String(task.assigneeId) : '',
     });
   };
+
+  const editTaskImpactItems = useMemo(() => {
+    if (!editingTask?.task) return [];
+    const t = editingTask.task;
+    const ms = editingTask.milestone;
+    const sp = editingTask.sprint;
+    const items = [];
+
+    const oldHours = Number(t.estimatedHours || 0);
+    const nextHours = Number(editTaskForm.estimatedHours || 0);
+    const loggedHours = Number(t.loggedHours || 0);
+    if (nextHours > 0 && nextHours !== oldHours) {
+      items.push(
+        `Thay đổi giờ ước tính (${oldHours}h → ${nextHours}h) sẽ tự động tính lại % tiến độ của Milestone "${ms?.title || ''}", ${sp?.sprintCode || 'Sprint'} và Dự án.${
+          loggedHours > 0 && nextHours < loggedHours
+            ? ` Lưu ý: Task đã ghi ${formatHours(loggedHours)} Worklog (vượt giờ dự toán mới).`
+            : ''
+        }`
+      );
+    }
+
+    const oldAssignee = t.assigneeId ? String(t.assigneeId) : '';
+    if (editTaskForm.assigneeId !== oldAssignee) {
+      const nextMember = activeMembers.find((m) => String(m.userId) === String(editTaskForm.assigneeId));
+      items.push(
+        `Chuyển người phụ trách (${t.assigneeName || 'Chưa phân công'} → ${
+          nextMember ? nextMember.userName : 'Chưa phân công'
+        }) sẽ cập nhật ngay trên bảng "Quản lý Task" của kỹ sư liên quan và gửi thông báo phân công lại.`
+      );
+    }
+
+    if (editTaskForm.dueDate && ms?.dueDate && editTaskForm.dueDate > ms.dueDate) {
+      items.push(
+        `Hạn hoàn thành mới (${formatDateVN(editTaskForm.dueDate)}) đang muộn hơn hạn của Milestone (${formatDateVN(ms.dueDate)}).`
+      );
+    }
+
+    if (t.status === 'DONE') {
+      items.push(
+        `Task này đã được duyệt Hoàn tất (DONE): chỉnh sửa nội dung / giờ ước tính sẽ đồng bộ trực tiếp vào số liệu tiến độ của Milestone (${ms?.completionPercent ?? 0}%) và Sprint (${sp?.progressPercent ?? 0}%).`
+      );
+    } else if (t.status === 'IN_PROGRESS' || t.status === 'IN_REVIEW') {
+      items.push(
+        `Task đang ở trạng thái "${TASK_STATUS_META[t.status]?.label || t.status}": thay đổi phạm vi hoặc hạn chót sẽ ảnh hưởng trực tiếp kỹ sư đang thực hiện / chờ duyệt Quality Gate.`
+      );
+    }
+
+    if (loggedHours > 0) {
+      items.push(
+        `Task hiện đã gắn ${formatHours(loggedHours)} (${t.worklogCount || 1} lần ghi Worklog) — các bản ghi Worklog được giữ nguyên và sẽ đối chiếu theo giờ dự toán mới.`
+      );
+    }
+
+    if (items.length === 0) {
+      items.push(
+        `Thay đổi thông tin Task sẽ đồng bộ ngay sang bảng "Quản lý Task" của kỹ sư phụ trách và tự động cập nhật tiến độ Milestone / Sprint nếu thay đổi giờ ước tính.`
+      );
+    }
+    return items;
+  }, [editingTask, editTaskForm, activeMembers]);
 
   const handleUpdateTask = async (e) => {
     e.preventDefault();
@@ -229,14 +303,74 @@ export default function ProjectSprintsBoard({
     }
   };
 
-  const handleDeleteTask = async (task) => {
+  const handleUpdateSprint = async (payload) => {
+    if (!editingSprint?.id) return;
     try {
-      setBusyId(`del-task-${task.id}`);
-      await api.delete(`/api/tech-sales/tasks/${task.id}`);
-      toast?.show('Đã xóa Task', `Đã xóa task "${task.title}".`, 'success');
+      setBusyId(`edit-sprint-${editingSprint.id}`);
+      await api.put(`/api/tech-sales/sprints/${editingSprint.id}`, payload);
+      toast?.show(
+        'Đã cập nhật Sprint',
+        `Đã lưu thay đổi cho ${editingSprint.sprintCode} — ${payload.name}.`,
+        'success'
+      );
+      setEditingSprint(null);
       await notifyRefresh();
     } catch (err) {
-      toast?.show('Lỗi xóa Task', err.response?.data?.message || 'Không thể xóa Task', 'error');
+      toast?.show('Không thể cập nhật Sprint', err.response?.data?.message || 'Đã có lỗi xảy ra', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSaveMilestone = async (payload) => {
+    if (!milestoneModal?.sprint?.id) return;
+    const isEdit = milestoneModal.mode === 'edit' && milestoneModal.milestone?.id;
+    try {
+      setBusyId(isEdit ? `edit-ms-${milestoneModal.milestone.id}` : `create-ms-${milestoneModal.sprint.id}`);
+      if (isEdit) {
+        await api.put(`/api/tech-sales/milestones/${milestoneModal.milestone.id}`, payload);
+        toast?.show('Đã cập nhật Milestone', `Đã lưu thay đổi cho mốc "${payload.title}".`, 'success');
+      } else {
+        await api.post(`/api/tech-sales/sprints/${milestoneModal.sprint.id}/milestones`, payload);
+        toast?.show(
+          'Đã thêm Milestone',
+          `Đã bổ sung mốc "${payload.title}" vào ${milestoneModal.sprint.sprintCode}.`,
+          'success'
+        );
+      }
+      setMilestoneModal(null);
+      await notifyRefresh();
+    } catch (err) {
+      toast?.show(
+        isEdit ? 'Không thể cập nhật Milestone' : 'Không thể thêm Milestone',
+        err.response?.data?.message || 'Đã có lỗi xảy ra',
+        'error'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleConfirmDelete = async (target) => {
+    if (!target) return;
+    try {
+      if (target.type === 'SPRINT') {
+        setBusyId(`del-sprint-${target.sprint.id}`);
+        await api.delete(`/api/tech-sales/sprints/${target.sprint.id}`);
+        toast?.show('Đã xóa Sprint', `Đã xóa ${target.sprint.sprintCode} và đồng bộ lại tiến độ dự án.`, 'success');
+      } else if (target.type === 'MILESTONE') {
+        setBusyId(`del-ms-${target.milestone.id}`);
+        await api.delete(`/api/tech-sales/milestones/${target.milestone.id}`);
+        toast?.show('Đã xóa Milestone', `Đã xóa mốc "${target.milestone.title}".`, 'success');
+      } else if (target.type === 'TASK') {
+        setBusyId(`del-task-${target.task.id}`);
+        await api.delete(`/api/tech-sales/tasks/${target.task.id}`);
+        toast?.show('Đã xóa Task', `Đã xóa task "${target.task.title}".`, 'success');
+      }
+      setDeleteTarget(null);
+      await notifyRefresh();
+    } catch (err) {
+      toast?.show('Không thể xóa', err.response?.data?.message || 'Đã có lỗi xảy ra', 'error');
     } finally {
       setBusyId(null);
     }
@@ -450,10 +584,10 @@ export default function ProjectSprintsBoard({
         <div className="space-y-4">
           {sprints.map((sp) => {
             const stMeta = SPRINT_STATUS_META[sp.status] || SPRINT_STATUS_META.PLANNED;
-            const canSubmitHandover =
-              board.canManageAgile &&
-              sp.progressPercent >= 100 &&
-              ['PLANNED', 'IN_PROGRESS', 'REWORK_REQUIRED'].includes(sp.status);
+            const isSprintEditable = ['PLANNED', 'IN_PROGRESS', 'REWORK_REQUIRED'].includes(sp.status);
+            const isSprintLocked = ['CLIENT_ACCEPTED', 'HANDED_OVER_TO_SALES', 'SUBMITTED_TO_CLIENT'].includes(sp.status);
+            const canMutateSprint = board.canManageAgile && isSprintEditable;
+            const canSubmitHandover = canMutateSprint && sp.progressPercent >= 100;
 
             return (
               <div
@@ -490,6 +624,19 @@ export default function ProjectSprintsBoard({
                           <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
                             <Sparkles size={10} />
                             AI đề xuất
+                          </span>
+                        )}
+                        {isSprintLocked && (
+                          <span
+                            title={
+                              sp.status === 'CLIENT_ACCEPTED'
+                                ? 'Sprint đã được khách hàng nghiệm thu — hệ thống đã ẩn và khóa toàn bộ thao tác Sửa/Xóa trên Sprint, Milestone và Task.'
+                                : 'Sprint đang chờ bàn giao / nghiệm thu với khách hàng — tạm khóa thao tác Sửa/Xóa.'
+                            }
+                            className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200"
+                          >
+                            <Lock size={10} />
+                            {sp.status === 'CLIENT_ACCEPTED' ? 'Đã khóa nghiệm thu' : 'Đang bàn giao · Khóa sửa/xóa'}
                           </span>
                         )}
                       </div>
@@ -550,10 +697,11 @@ export default function ProjectSprintsBoard({
                     </div>
                   )}
 
-                  {((board.canManageAgile && (sp.milestones || []).length > 0 && sp.status !== 'CLIENT_ACCEPTED') ||
+                  {(canMutateSprint ||
                     canSubmitHandover ||
                     sp.status === 'HANDED_OVER_TO_SALES' ||
-                    sp.status === 'SUBMITTED_TO_CLIENT') && (
+                    sp.status === 'SUBMITTED_TO_CLIENT' ||
+                    sp.demoUrl) && (
                     <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
                       <span className="text-[11px] text-slate-500">
                         Tổng trọng số Milestone trong Sprint: <strong>{sp.totalWeightPercent}% / 100%</strong>
@@ -570,7 +718,42 @@ export default function ProjectSprintsBoard({
                         )}
                       </span>
                       <div className="flex items-center gap-2 flex-wrap">
-                        {board.canManageAgile && (sp.milestones || []).length > 0 && sp.status !== 'CLIENT_ACCEPTED' && (
+                        {canMutateSprint && (sp.totalWeightPercent || 0) < 100 && (
+                          <button
+                            type="button"
+                            onClick={() => setMilestoneModal({ mode: 'create', sprint: sp })}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-blue-50 text-[#0F2557] border border-blue-200 text-xs font-bold transition cursor-pointer"
+                            title="Thêm Milestone mới vào Sprint này"
+                          >
+                            <Plus size={13} />
+                            <span>Thêm Milestone</span>
+                          </button>
+                        )}
+                        {canMutateSprint && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setEditingSprint(sp)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-800 border border-slate-200 hover:border-blue-200 text-xs font-bold transition cursor-pointer"
+                              title={`Chỉnh sửa thông tin ${sp.sprintCode}`}
+                              aria-label={`Sửa Sprint ${sp.sprintCode}`}
+                            >
+                              <Pencil size={12} />
+                              <span>Sửa Sprint</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget({ type: 'SPRINT', sprint: sp })}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold transition cursor-pointer"
+                              title={`Xóa ${sp.sprintCode}`}
+                              aria-label={`Xóa Sprint ${sp.sprintCode}`}
+                            >
+                              <Trash2 size={12} />
+                              <span>Xóa Sprint</span>
+                            </button>
+                          </>
+                        )}
+                        {canMutateSprint && (sp.milestones || []).length > 0 && (
                           <button
                             type="button"
                             onClick={() => setAiSprint(sp)}
@@ -603,9 +786,19 @@ export default function ProjectSprintsBoard({
                 {/* Milestones & Tasks inside Sprint */}
                 <div className="p-4 space-y-3">
                   {(sp.milestones || []).length === 0 ? (
-                    <p className="text-xs text-slate-400 italic text-center py-3">
-                      Chưa có Milestone trong Sprint này.
-                    </p>
+                    <div className="text-xs text-slate-400 italic text-center py-3 space-y-2">
+                      <p>Chưa có Milestone trong Sprint này.</p>
+                      {canMutateSprint && (
+                        <button
+                          type="button"
+                          onClick={() => setMilestoneModal({ mode: 'create', sprint: sp })}
+                          className="not-italic inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white hover:bg-blue-50 text-[#0F2557] border border-blue-200 text-[11px] font-bold cursor-pointer"
+                        >
+                          <Plus size={12} />
+                          <span>Thêm Milestone đầu tiên</span>
+                        </button>
+                      )}
+                    </div>
                   ) : (
                     sp.milestones.map((ms) => (
                       <div
@@ -636,7 +829,7 @@ export default function ProjectSprintsBoard({
                             {onOpenDod && (
                               <button
                                 type="button"
-                                onClick={() => onOpenDod(ms)}
+                                onClick={() => onOpenDod(ms, sp)}
                                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
                                   ms.dodPendingRequiredCount > 0
                                     ? 'bg-amber-50 text-amber-800 border-amber-200'
@@ -647,7 +840,7 @@ export default function ProjectSprintsBoard({
                                 <span>DoD {ms.dodCompletedCount}/{ms.dodTotalCount}</span>
                               </button>
                             )}
-                            {board.canManageAgile && (
+                            {canMutateSprint && (
                               <>
                                 <button
                                   type="button"
@@ -676,6 +869,24 @@ export default function ProjectSprintsBoard({
                                   <Plus size={12} />
                                   <span>Thêm Task</span>
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setMilestoneModal({ mode: 'edit', sprint: sp, milestone: ms })}
+                                  className="p-1.5 text-slate-400 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer"
+                                  title="Sửa Milestone"
+                                  aria-label={`Sửa Milestone ${ms.title}`}
+                                >
+                                  <Pencil size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteTarget({ type: 'MILESTONE', sprint: sp, milestone: ms })}
+                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                                  title="Xóa Milestone"
+                                  aria-label={`Xóa Milestone ${ms.title}`}
+                                >
+                                  <Trash2 size={13} />
+                                </button>
                               </>
                             )}
                           </div>
@@ -685,7 +896,7 @@ export default function ProjectSprintsBoard({
                         {(ms.tasks || []).length === 0 ? (
                           <div className="rounded-lg bg-slate-50 border border-dashed border-slate-200 px-3 py-2.5 text-[11px] text-slate-500 flex items-center justify-between">
                             <span>Chưa có Task con trong Milestone này.</span>
-                            {board.canManageAgile && (
+                            {canMutateSprint && (
                               <button
                                 type="button"
                                 onClick={() => setAiMilestone(ms)}
@@ -779,8 +990,8 @@ export default function ProjectSprintsBoard({
                                   </div>
 
                                   <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                                    {/* Nút cho Kỹ sư được giao Task */}
-                                    {isMyTask && t.status === 'TODO' && (
+                                    {/* Nút cho Kỹ sư được giao Task (chỉ mở khi Sprint chưa khóa nghiệm thu) */}
+                                    {isSprintEditable && isMyTask && t.status === 'TODO' && (
                                       <button
                                         type="button"
                                         disabled={busyId === `st-task-${t.id}`}
@@ -791,7 +1002,7 @@ export default function ProjectSprintsBoard({
                                         <span>Bắt đầu</span>
                                       </button>
                                     )}
-                                    {isMyTask && t.status === 'IN_PROGRESS' && (
+                                    {isSprintEditable && isMyTask && t.status === 'IN_PROGRESS' && (
                                       <button
                                         type="button"
                                         onClick={() => {
@@ -808,7 +1019,7 @@ export default function ProjectSprintsBoard({
                                     )}
 
                                     {/* Nút Quality Gate cho Tech Lead / Quản lý: chỉ hiện sau khi kỹ sư đã gửi duyệt (IN_REVIEW) và tuân thủ nguyên tắc 4 mắt (không tự duyệt Task của chính mình) */}
-                                    {canReviewThisTask && t.status === 'IN_REVIEW' && (
+                                    {isSprintEditable && canReviewThisTask && t.status === 'IN_REVIEW' && (
                                       <>
                                         <button
                                           type="button"
@@ -834,7 +1045,7 @@ export default function ProjectSprintsBoard({
                                         </button>
                                       </>
                                     )}
-                                    {board.canManageAgile && !canReviewThisTask && t.status === 'IN_REVIEW' && (
+                                    {isSprintEditable && board.canManageAgile && !canReviewThisTask && t.status === 'IN_REVIEW' && (
                                       <span
                                         title="Theo nguyên tắc 4 mắt (Quality Gate), người thực hiện không tự duyệt Task của chính mình. Trưởng phòng hoặc Giám đốc Công nghệ sẽ phê duyệt Task này."
                                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold cursor-help"
@@ -844,11 +1055,11 @@ export default function ProjectSprintsBoard({
                                       </span>
                                     )}
 
-                                    {board.canManageAgile && (
+                                    {canMutateSprint && (
                                       <>
                                         <button
                                           type="button"
-                                          onClick={() => openEditTask(ms, t)}
+                                          onClick={() => openEditTask(sp, ms, t)}
                                           className="p-1.5 text-slate-400 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer"
                                           title="Sửa Task"
                                           aria-label={`Sửa Task ${t.title}`}
@@ -858,7 +1069,7 @@ export default function ProjectSprintsBoard({
                                         <button
                                           type="button"
                                           disabled={busyId === `del-task-${t.id}`}
-                                          onClick={() => handleDeleteTask(t)}
+                                          onClick={() => setDeleteTarget({ type: 'TASK', sprint: sp, milestone: ms, task: t })}
                                           className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
                                           title="Xóa Task"
                                           aria-label={`Xóa Task ${t.title}`}
@@ -1051,7 +1262,12 @@ export default function ProjectSprintsBoard({
                   <X size={17} />
                 </button>
               </div>
-              <form onSubmit={handleUpdateTask} className="p-5 space-y-3 text-xs">
+              <form onSubmit={handleUpdateTask} className="p-5 space-y-3 text-xs max-h-[82vh] overflow-y-auto">
+                <ImpactWarningBox
+                  tone="amber"
+                  title="Cảnh báo ảnh hưởng dữ liệu khi sửa Task"
+                  items={editTaskImpactItems}
+                />
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Tên Task *</label>
                   <input
@@ -1600,6 +1816,38 @@ export default function ProjectSprintsBoard({
           </div>,
           document.body
         )}
+      {/* Modal Chỉnh sửa Sprint kèm cảnh báo tác động */}
+      <EditSprintModal
+        sprint={editingSprint}
+        busy={Boolean(editingSprint && busyId === `edit-sprint-${editingSprint.id}`)}
+        onClose={() => setEditingSprint(null)}
+        onSubmit={handleUpdateSprint}
+      />
+
+      {/* Modal Thêm / Chỉnh sửa Milestone trong Sprint kèm cảnh báo tác động */}
+      <SaveSprintMilestoneModal
+        modalState={milestoneModal}
+        busy={Boolean(
+          milestoneModal &&
+            (busyId === `edit-ms-${milestoneModal.milestone?.id}` ||
+              busyId === `create-ms-${milestoneModal.sprint?.id}`)
+        )}
+        onClose={() => setMilestoneModal(null)}
+        onSubmit={handleSaveMilestone}
+      />
+
+      {/* Modal Xác nhận Xóa thống nhất (Sprint / Milestone / Task) kèm phân tích ảnh hưởng */}
+      <ConfirmDeleteAgileItemModal
+        target={deleteTarget}
+        busy={Boolean(
+          deleteTarget &&
+            (busyId === `del-sprint-${deleteTarget.sprint?.id}` ||
+              busyId === `del-ms-${deleteTarget.milestone?.id}` ||
+              busyId === `del-task-${deleteTarget.task?.id}`)
+        )}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

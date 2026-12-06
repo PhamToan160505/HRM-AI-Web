@@ -50,5 +50,6 @@ public class TechProjectResponse {
     private Integer dueSoonMilestonesCount;
     private Double totalApprovedHours;
     private Double totalPendingHours;
+    private Long chatGroupId;
 }
 

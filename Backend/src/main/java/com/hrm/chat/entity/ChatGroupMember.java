@@ -29,5 +29,12 @@ public class ChatGroupMember {
 
     @Column(name = "last_read_message_id")
     private Long lastReadMessageId;
+
+    @Builder.Default
+    @Column(name = "is_pinned", nullable = false)
+    private boolean isPinned = false;
+
+    @Column(name = "pinned_at")
+    private LocalDateTime pinnedAt;
 }
 

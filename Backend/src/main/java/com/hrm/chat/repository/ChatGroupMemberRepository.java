@@ -13,5 +13,7 @@ public interface ChatGroupMemberRepository extends JpaRepository<ChatGroupMember
     long countByGroupId(Long groupId);
     List<ChatGroupMember> findByUserId(Long userId);
     Optional<ChatGroupMember> findByGroupIdAndUserId(Long groupId, Long userId);
+    void deleteByGroupIdAndUserId(Long groupId, Long userId);
+    void deleteByGroupId(Long groupId);
 }
 

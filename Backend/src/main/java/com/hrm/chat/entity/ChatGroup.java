@@ -27,6 +27,9 @@ public class ChatGroup {
     @Column(name = "department_id")
     private Long departmentId;
 
+    @Column(name = "tech_project_id", unique = true)
+    private Long techProjectId;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;

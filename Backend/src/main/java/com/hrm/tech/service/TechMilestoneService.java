@@ -130,6 +130,7 @@ public class TechMilestoneService {
         if (!milestone.getProject().getId().equals(projectId)) {
             throw AppException.badRequest("Mốc tiến độ không thuộc dự án này!");
         }
+        assertMilestoneSprintNotLocked(milestone.getSprintId(), "chỉnh sửa mốc tiến độ");
 
         if (req.getDueDate() != null
                 && !req.getDueDate().equals(milestone.getDueDate())
@@ -190,9 +191,29 @@ public class TechMilestoneService {
         if (!milestone.getProject().getId().equals(projectId)) {
             throw AppException.badRequest("Mốc tiến độ không thuộc dự án này!");
         }
+        assertMilestoneSprintNotLocked(milestone.getSprintId(), "xóa mốc tiến độ");
 
         milestoneRepository.delete(milestone);
         log.info("[Tech] Đã xóa milestone ID {} khỏi dự án {}", milestoneId, projectId);
+    }
+
+    private void assertMilestoneSprintNotLocked(Long sprintId, String actionLabel) {
+        if (sprintId == null || jdbcTemplate == null) return;
+        try {
+            var rows = jdbcTemplate.queryForList(
+                    "SELECT sprint_code, status FROM tech_project_sprints WHERE id = ?", sprintId);
+            if (rows.isEmpty()) return;
+            String code = String.valueOf(rows.get(0).get("sprint_code"));
+            String st = String.valueOf(rows.get(0).get("status"));
+            if ("CLIENT_ACCEPTED".equals(st)) {
+                throw AppException.conflict("Sprint " + code + " đã ở trạng thái 'Khách đã nghiệm thu' nên đã khóa — không thể " + actionLabel + ".");
+            }
+            if ("HANDED_OVER_TO_SALES".equals(st) || "SUBMITTED_TO_CLIENT".equals(st)) {
+                throw AppException.conflict("Sprint " + code + " đang trong quá trình bàn giao / chờ khách hàng nghiệm thu — không thể " + actionLabel + " lúc này.");
+            }
+        } catch (AppException e) {
+            throw e;
+        } catch (Exception ignored) {}
     }
 
     public static Integer calculateActualProgressPercent(List<TechProjectMilestone> milestones) {

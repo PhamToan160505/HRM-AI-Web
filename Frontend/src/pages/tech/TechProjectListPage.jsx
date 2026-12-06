@@ -5,6 +5,7 @@ import {
   FolderGit2,
   Plus,
   Users,
+  UserPlus,
   Cpu,
   ShieldCheck,
   RefreshCw,
@@ -26,7 +27,7 @@ import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from 'recharts';
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../components/common/Toast';
-import { PROJECT_STATUS_CONFIG, computeTimelineHealth, getCurrentMonthStr, isTechDepartment } from './techHelpers';
+import { PROJECT_STATUS_CONFIG, PROJECT_ROLE_LABELS, computeTimelineHealth, getCurrentMonthStr, isTechDepartment } from './techHelpers';
 import {
   isMatchingLiveNotificationNavToken,
   clearLiveNotificationNavToken,
@@ -46,6 +47,7 @@ import TechReviewDetailModal from './components/TechReviewDetailModal';
 import CrossDeptHandoffPanel, { TECH_HR_TASK_TYPES } from './components/CrossDeptHandoffPanel';
 import TechGapRequisitionModal from './components/TechGapRequisitionModal';
 import ProvisionProjectFromHandoverModal from './components/ProvisionProjectFromHandoverModal';
+import StaffingRequestApprovalModal from './components/StaffingRequestApprovalModal';
 
 function StatusDonutTooltip({ active, payload }) {
   if (!active || !payload || !payload.length) return null;
@@ -170,11 +172,21 @@ export default function TechProjectListPage() {
   const [salesInbox, setSalesInbox] = useState(null);
   const [readyHandovers, setReadyHandovers] = useState([]);
   const [provisionHandover, setProvisionHandover] = useState(null);
+  const [staffingRequests, setStaffingRequests] = useState([]);
+  const [staffingApprovalModal, setStaffingApprovalModal] = useState({ isOpen: false, initialRequestId: null });
 
   const loadSalesBridge = useCallback(() => {
     api.get('/api/tech-sales/tech-inbox-summary').then((r) => setSalesInbox(r.data?.data || null)).catch(() => {});
     api.get('/api/tech-sales/handovers/ready-for-project').then((r) => setReadyHandovers(r.data?.data || [])).catch(() => {});
   }, []);
+
+  const loadStaffingRequests = useCallback(() => {
+    if (isReadOnly) return;
+    api
+      .get('/api/tech/staffing-requests')
+      .then((r) => setStaffingRequests(r.data?.data || []))
+      .catch(() => {});
+  }, [isReadOnly]);
 
   useEffect(() => {
     api
@@ -184,7 +196,25 @@ export default function TechProjectListPage() {
       )
       .catch(() => {});
     loadSalesBridge();
-  }, [loadSalesBridge]);
+    loadStaffingRequests();
+  }, [loadSalesBridge, loadStaffingRequests]);
+
+  // Mở trực tiếp Popup duyệt xin cấp nhân sự khi bấm vào thông báo (?staffingRequestId=...)
+  useEffect(() => {
+    if (isReadOnly) return;
+    const reqIdParam = searchParams.get('staffingRequestId');
+    if (reqIdParam) {
+      loadStaffingRequests();
+      setStaffingApprovalModal({ isOpen: true, initialRequestId: Number(reqIdParam) });
+      const cleaned = new URLSearchParams(searchParams);
+      cleaned.delete('staffingRequestId');
+      const cleanStr = cleaned.toString();
+      navigate(
+        { pathname: location.pathname, search: cleanStr ? `?${cleanStr}` : '' },
+        { replace: true, state: null }
+      );
+    }
+  }, [searchParams, isReadOnly, loadStaffingRequests, navigate, location.pathname]);
   const [staffingProject, setStaffingProject] = useState(null);
   const [staffingInitialUserId, setStaffingInitialUserId] = useState(null);
   const [staffingInitialAllocation, setStaffingInitialAllocation] = useState(null);
@@ -629,11 +659,21 @@ export default function TechProjectListPage() {
       if (timerId) clearTimeout(timerId);
       timerId = setTimeout(() => {
         loadAllData({ quiet: true });
+        loadStaffingRequests();
+        loadSalesBridge();
       }, 180);
     };
 
     const handleRealtimeNotification = (e) => {
-      const notifType = String(e?.detail?.loai || '').toUpperCase();
+      const detail = e?.detail || {};
+      const notifType = String(detail.loai || '').toUpperCase();
+      if (notifType === 'TECH_STAFFING_REQUEST_CREATED' && !isReadOnly) {
+        toastRef.current?.show(
+          detail.tieuDe || 'Yêu cầu xin cấp nhân sự mới từ Tech Lead',
+          detail.noiDung || 'Mở danh sách Xin cấp nhân sự để xem gợi ý kỹ sư phù hợp và phê duyệt.',
+          'info'
+        );
+      }
       if (notifType.startsWith('TECH_')) {
         scheduleQuietRefresh();
       }
@@ -659,7 +699,7 @@ export default function TechProjectListPage() {
       window.removeEventListener('hrm:tech-sync', handleTechSync);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [loadAllData]);
+  }, [loadAllData, loadStaffingRequests, loadSalesBridge, isReadOnly]);
 
   // Body overflow + Esc key management for Delete Confirm Dialog
   useEffect(() => {
@@ -947,6 +987,33 @@ export default function TechProjectListPage() {
               </span>
             )}
 
+            {!isReadOnly && (
+              <button
+                type="button"
+                onClick={() => setStaffingApprovalModal({ isOpen: true, initialRequestId: null })}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                  staffingRequests.filter((r) => r.status === 'PENDING').length > 0
+                    ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 shadow-2xs'
+                    : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                }`}
+              >
+                <UserPlus
+                  size={14}
+                  className={
+                    staffingRequests.filter((r) => r.status === 'PENDING').length > 0
+                      ? 'text-amber-600'
+                      : 'text-blue-600'
+                  }
+                />
+                <span>Xin cấp nhân sự</span>
+                {staffingRequests.filter((r) => r.status === 'PENDING').length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold tabular">
+                    {staffingRequests.filter((r) => r.status === 'PENDING').length}
+                  </span>
+                )}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setIsHandoffOpen(true)}
@@ -1076,6 +1143,79 @@ export default function TechProjectListPage() {
               )}
             </div>
           )}
+
+        {/* Hộp thư Realtime: Yêu cầu Xin cấp Nhân sự từ Tech Lead chờ Trưởng phòng / Giám đốc Công nghệ duyệt */}
+        {!isReadOnly && staffingRequests.filter((r) => r.status === 'PENDING').length > 0 && (
+          <div className="bg-amber-50/85 border border-amber-300 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-200/80 text-amber-950">
+                  <Sparkles size={12} className="text-amber-700" />
+                  <span>Yêu cầu Xin cấp Nhân sự Dự án</span>
+                </div>
+                <p className="text-sm font-extrabold text-slate-900">
+                  Có {staffingRequests.filter((r) => r.status === 'PENDING').length} yêu cầu bổ sung kỹ sư từ Tech Lead đang chờ duyệt
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStaffingApprovalModal({ isOpen: true, initialRequestId: null })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2557] hover:bg-blue-900 text-white text-xs font-bold shadow-xs cursor-pointer"
+              >
+                <span>Mở danh sách &amp; Gợi ý kỹ sư</span>
+                <ArrowRight size={14} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {staffingRequests
+                .filter((r) => r.status === 'PENDING')
+                .slice(0, 4)
+                .map((sr) => {
+                  const rCfg = PROJECT_ROLE_LABELS[sr.requestedRole] || {
+                    shortLabel: sr.requestedRole,
+                    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+                  };
+                  return (
+                    <div
+                      key={sr.id}
+                      className="rounded-xl bg-white border border-amber-200/90 px-3.5 py-2.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono text-[10.5px] font-extrabold text-[#0F2557]">
+                            {sr.requestCode}
+                          </span>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${rCfg.badgeClass}`}>
+                            +{sr.quantity} {rCfg.shortLabel} · {sr.allocationPercent}%
+                          </span>
+                          {sr.urgency === 'CRITICAL' && (
+                            <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
+                              Khẩn cấp
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs font-extrabold text-slate-900 truncate">
+                          [{sr.projectCode}] {sr.projectName}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          Tech Lead: <strong className="text-slate-700">{sr.requesterName}</strong> · {sr.reason}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setStaffingApprovalModal({ isOpen: true, initialRequestId: sr.id })}
+                        className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                      >
+                        <Sparkles size={12} />
+                        <span>Xem gợi ý &amp; Duyệt</span>
+                      </button>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        )}
 
         {/* Error Banner */}
         {errorMsg && (
@@ -1786,6 +1926,34 @@ export default function TechProjectListPage() {
             }
           }}
         />
+        {/* Modal Xét duyệt Yêu cầu Xin cấp Nhân sự kèm Hệ thống Tự động Gợi ý Kỹ sư */}
+        {!isReadOnly && (
+          <StaffingRequestApprovalModal
+            isOpen={staffingApprovalModal.isOpen}
+            onClose={() => setStaffingApprovalModal({ isOpen: false, initialRequestId: null })}
+            requests={staffingRequests}
+            initialRequestId={staffingApprovalModal.initialRequestId}
+            onInspectEngineer={handleInspectEngineer}
+            onOpenGapHiring={(sr) => {
+              setStaffingApprovalModal({ isOpen: false, initialRequestId: null });
+              const projObj = projects.find((p) => String(p.id) === String(sr.projectId)) || null;
+              setGapReqModalState({
+                isOpen: true,
+                project: projObj,
+                skills: (sr.requiredSkills || []).map((s) => ({
+                  skillId: s.id,
+                  skillName: s.skillName,
+                  minLevel: sr.minProficiencyLevel || 'SENIOR',
+                })),
+                reason: `Bổ sung nhân sự từ phiếu ${sr.requestCode} của Tech Lead ${sr.requesterName}: ${sr.reason}`,
+              });
+            }}
+            onActionSuccess={async () => {
+              await loadAllData({ quiet: true });
+              loadStaffingRequests();
+            }}
+          />
+        )}
       </div>
     </MotionConfig>
   );

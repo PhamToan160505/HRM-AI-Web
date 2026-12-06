@@ -14,18 +14,106 @@ import reactor.netty.http.client.HttpClient;
 import reactor.util.retry.Retry;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Service
 @Slf4j
 public class GeminiClientService {
 
+    private static final long COOLDOWN_AUTH_OR_CONFIG_MS = 120_000L; // 2 phút nếu API key lỗi/không hợp lệ
+    private static final long COOLDOWN_QUOTA_MS = 45_000L;           // 45 giây nếu hết quota 429 trên mọi model
+
     private final WebClient webClient;
     private final String apiKey;
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final AtomicLong chatUnavailableUntilMs = new AtomicLong(0L);
+    private final AtomicReference<String> lastUnavailableReason = new AtomicReference<>("");
 
     @Value("${app.gemini.model:gemini-3.5-flash-lite}")
     private String model;
+
+    @Value("${app.gemini.fallback-models:gemini-2.5-flash-lite,gemini-2.5-flash,gemini-2.0-flash}")
+    private String fallbackModelsCsv;
+
+    public boolean isConfigured() {
+        return apiKey != null && !apiKey.isBlank();
+    }
+
+    public boolean isChatInCooldown() {
+        return System.currentTimeMillis() < chatUnavailableUntilMs.get();
+    }
+
+    public String getLastUnavailableReason() {
+        return lastUnavailableReason.get();
+    }
+
+    public void resetCooldown() {
+        chatUnavailableUntilMs.set(0L);
+        lastUnavailableReason.set("");
+    }
+
+    private List<String> resolveChatCandidateModels() {
+        Set<String> ordered = new LinkedHashSet<>();
+        if (model != null && !model.isBlank()) {
+            ordered.add(model.trim());
+        }
+        if (fallbackModelsCsv != null && !fallbackModelsCsv.isBlank()) {
+            Arrays.stream(fallbackModelsCsv.split(","))
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .forEach(ordered::add);
+        }
+        if (ordered.isEmpty()) {
+            ordered.add("gemini-2.5-flash-lite");
+        }
+        return new ArrayList<>(ordered);
+    }
+
+    private boolean isPermanentAuthOrConfigError(String msg) {
+        if (msg == null) return false;
+        String lower = msg.toLowerCase(Locale.ROOT);
+        return lower.contains("401")
+                || lower.contains("403")
+                || lower.contains("api_key_invalid")
+                || lower.contains("api key not valid")
+                || lower.contains("permission_denied");
+    }
+
+    private boolean isModelNotFoundOrQuotaError(String msg) {
+        if (msg == null) return false;
+        String lower = msg.toLowerCase(Locale.ROOT);
+        return lower.contains("404")
+                || lower.contains("429")
+                || lower.contains("resource_exhausted")
+                || lower.contains("quota")
+                || lower.contains("not found")
+                || lower.contains("503")
+                || lower.contains("overloaded");
+    }
+
+    private boolean isTransientError(Throwable t) {
+        if (t == null) return false;
+        String msg = t.getMessage() != null ? t.getMessage().toLowerCase(Locale.ROOT) : "";
+        if (msg.contains("http 400") || msg.contains("http 401") || msg.contains("http 403") || msg.contains("http 404")
+                || msg.contains("api_key_invalid") || msg.contains("api key not valid")) {
+            return false;
+        }
+        return msg.contains("429")
+                || msg.contains("500")
+                || msg.contains("502")
+                || msg.contains("503")
+                || msg.contains("504")
+                || msg.contains("timeout")
+                || msg.contains("connection reset")
+                || t instanceof java.util.concurrent.TimeoutException;
+    }
 
     public GeminiClientService(WebClient.Builder webClientBuilder,
                                @Value("${app.gemini.base-url}") String baseUrl,
@@ -190,11 +278,18 @@ public class GeminiClientService {
     }
 
     /**
-     * Tương tác nhiều lượt (multi-turn) với Gemini, hỗ trợ System Prompt và Function Calling.
+     * Tương tác nhiều lượt (multi-turn) với Gemini, hỗ trợ System Prompt, Function Calling,
+     * chuỗi model dự phòng (model fallback) và cơ chế ngắt mạch nhanh (fast-fail cooldown)
+     * để Chatbot / @AI-pv / @AI-pl không bị treo khi Gemini API gặp sự cố hoặc hết quota.
      */
     public Mono<String> callGeminiChat(String systemPrompt, List<com.hrm.ai.entity.ChatMessage> history, JsonNode tools) {
-        String url = "/models/" + model + ":generateContent?key=" + apiKey;
-        
+        if (!isConfigured()) {
+            return Mono.error(new RuntimeException("GEMINI_NOT_CONFIGURED: Chưa cấu hình GEMINI_API_KEY."));
+        }
+        if (isChatInCooldown()) {
+            return Mono.error(new RuntimeException("GEMINI_COOLDOWN: " + lastUnavailableReason.get()));
+        }
+
         ObjectNode requestBodyNode = objectMapper.createObjectNode();
 
         // System Instruction
@@ -203,26 +298,39 @@ public class GeminiClientService {
             sysInstNode.putArray("parts").addObject().put("text", systemPrompt);
         }
 
-        // Contents (History) - Đảm bảo tính luân phiên của role (user -> model -> user)
+        // Contents (History) - Đảm bảo tính luân phiên của role (user -> model -> user) và bỏ qua nội dung rỗng
         var contentsArray = requestBodyNode.putArray("contents");
         String lastRole = null;
         ObjectNode lastMsgNode = null;
-        
-        for (var msg : history) {
-            String role = msg.getRole().equals("assistant") || msg.getRole().equals("model") ? "model" : "user";
-            
-            if (role.equals(lastRole) && lastMsgNode != null) {
-                // Nếu cùng role với tin nhắn trước đó, gộp nội dung lại
-                lastMsgNode.withArray("parts").addObject().put("text", "\n\n" + msg.getContent());
-            } else {
-                // Nếu khác role, tạo node mới
-                ObjectNode msgNode = contentsArray.addObject();
-                msgNode.put("role", role);
-                msgNode.putArray("parts").addObject().put("text", msg.getContent());
-                
-                lastRole = role;
-                lastMsgNode = msgNode;
+
+        if (history != null) {
+            for (var msg : history) {
+                if (msg == null || msg.getContent() == null || msg.getContent().isBlank()) {
+                    continue;
+                }
+                String rawRole = msg.getRole() != null ? msg.getRole() : "user";
+                String role = rawRole.equals("assistant") || rawRole.equals("model") ? "model" : "user";
+
+                // Gemini yêu cầu lượt đầu tiên trong contents phải là "user"
+                if (contentsArray.isEmpty() && !"user".equals(role)) {
+                    continue;
+                }
+
+                if (role.equals(lastRole) && lastMsgNode != null) {
+                    lastMsgNode.withArray("parts").addObject().put("text", "\n\n" + msg.getContent());
+                } else {
+                    ObjectNode msgNode = contentsArray.addObject();
+                    msgNode.put("role", role);
+                    msgNode.putArray("parts").addObject().put("text", msg.getContent());
+
+                    lastRole = role;
+                    lastMsgNode = msgNode;
+                }
             }
+        }
+
+        if (contentsArray.isEmpty()) {
+            return Mono.error(new RuntimeException("GEMINI_EMPTY_HISTORY: Không có nội dung hội thoại để gửi."));
         }
 
         // Tools (Function Calling)
@@ -230,32 +338,70 @@ public class GeminiClientService {
             requestBodyNode.set("tools", tools);
         }
 
-        String requestBody;
+        final String requestBody;
         try {
             requestBody = objectMapper.writeValueAsString(requestBodyNode);
         } catch (Exception e) {
             return Mono.error(new RuntimeException("Lỗi serialize JSON cho Gemini chat: " + e.getMessage()));
         }
 
-        log.info("[Gemini Chat] Gọi model={}, historySize={}, có tools={}", model, history.size(), tools != null);
+        List<String> candidates = resolveChatCandidateModels();
+        // Giới hạn tối đa 2 model ứng viên trong 1 lượt chat tương tác để đảm bảo phản hồi nhanh
+        List<String> modelsToTry = candidates.size() > 2 ? candidates.subList(0, 2) : candidates;
+        return tryChatWithModels(modelsToTry, 0, requestBody, history != null ? history.size() : 0, tools != null);
+    }
+
+    private Mono<String> tryChatWithModels(List<String> models, int index, String requestBody, int historySize, boolean hasTools) {
+        String targetModel = models.get(index);
+        String url = "/models/" + targetModel + ":generateContent?key=" + apiKey;
+        Duration timeout = index == 0 ? Duration.ofSeconds(18) : Duration.ofSeconds(12);
+
+        log.info("[Gemini Chat] Gọi model={} ({}/{}), historySize={}, có tools={}",
+                targetModel, index + 1, models.size(), historySize, hasTools);
 
         return webClient.post()
                 .uri(url)
                 .bodyValue(requestBody)
                 .retrieve()
                 .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
-                        response -> response.bodyToMono(String.class).flatMap(body -> {
-                            log.error("[Gemini Chat] HTTP {} error: {}", response.statusCode(), body);
+                        response -> response.bodyToMono(String.class).defaultIfEmpty("").flatMap(body -> {
+                            String compactBody = body.length() > 300 ? body.substring(0, 300) + "..." : body;
+                            log.warn("[Gemini Chat] model={} HTTP {} error: {}", targetModel, response.statusCode(), compactBody);
                             return Mono.error(new RuntimeException(
-                                    "Gemini Chat lỗi HTTP " + response.statusCode() + ": " + body));
+                                    "Gemini Chat lỗi HTTP " + response.statusCode() + ": " + compactBody));
                         }))
                 .bodyToMono(String.class)
-                .timeout(Duration.ofSeconds(60))
-                .retryWhen(reactor.util.retry.Retry.backoff(2, Duration.ofSeconds(5))
-                        .doBeforeRetry(sig -> log.warn("[Gemini Chat] API bận/lỗi, đang thử lại lần {}/3...", sig.totalRetriesInARow() + 1)))
+                .timeout(timeout)
+                .retryWhen(Retry.backoff(1, Duration.ofSeconds(1))
+                        .filter(this::isTransientError)
+                        .doBeforeRetry(sig -> log.warn("[Gemini Chat] model={} tạm bận, thử lại nhanh lần 1: {}",
+                                targetModel, sig.failure().getMessage())))
+                .doOnSuccess(resp -> resetCooldown())
                 .onErrorResume(e -> {
-                    log.error("[Gemini Chat] Lỗi: {}", e.getMessage());
-                    return Mono.error(new RuntimeException("Lỗi khi gọi Gemini API Chat: " + e.getMessage()));
+                    Throwable cause = e.getCause() != null ? e.getCause() : e;
+                    String errMsg = cause.getMessage() != null ? cause.getMessage() : e.getMessage();
+
+                    if (isPermanentAuthOrConfigError(errMsg)) {
+                        chatUnavailableUntilMs.set(System.currentTimeMillis() + COOLDOWN_AUTH_OR_CONFIG_MS);
+                        lastUnavailableReason.set("API Key Google Gemini không hợp lệ hoặc không có quyền truy cập");
+                        log.error("[Gemini Chat] Ngắt mạch 2 phút do lỗi xác thực API Key: {}", errMsg);
+                        return Mono.error(new RuntimeException("Lỗi xác thực Gemini API: " + errMsg));
+                    }
+
+                    if (index + 1 < models.size() && isModelNotFoundOrQuotaError(errMsg)) {
+                        log.warn("[Gemini Chat] model={} không khả dụng ({}), chuyển sang model dự phòng {}",
+                                targetModel, errMsg, models.get(index + 1));
+                        return tryChatWithModels(models, index + 1, requestBody, historySize, hasTools);
+                    }
+
+                    if (errMsg != null && (errMsg.contains("429") || errMsg.toLowerCase(Locale.ROOT).contains("quota")
+                            || errMsg.toLowerCase(Locale.ROOT).contains("resource_exhausted"))) {
+                        chatUnavailableUntilMs.set(System.currentTimeMillis() + COOLDOWN_QUOTA_MS);
+                        lastUnavailableReason.set("Google Gemini API tạm hết hạn mức (429 Quota)");
+                    }
+
+                    log.error("[Gemini Chat] Thất bại trên model={}: {}", targetModel, errMsg);
+                    return Mono.error(new RuntimeException("Lỗi khi gọi Gemini API Chat: " + errMsg));
                 });
     }
 
@@ -293,10 +439,13 @@ public class GeminiClientService {
     }
 
     /**
-     * Gọi Gemini Embedding API để lấy vector ngữ nghĩa (Semantic Embedding)
-     * Model sử dụng mặc định: gemini-embedding-2
+     * Gọi Gemini Embedding API để lấy vector ngữ nghĩa (Semantic Embedding).
+     * Fail-fast trong 6 giây (không retry lặp lâu) để không làm treo Chatbot khi Gemini gián đoạn.
      */
     public String getEmbedding(String text) {
+        if (!isConfigured() || isChatInCooldown() || text == null || text.isBlank()) {
+            return null;
+        }
         String url = "/models/gemini-embedding-2:embedContent?key=" + apiKey;
 
         String requestBody = """
@@ -316,14 +465,14 @@ public class GeminiClientService {
                     .bodyValue(requestBody)
                     .retrieve()
                     .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
-                            response -> response.bodyToMono(String.class).flatMap(body -> {
-                                log.error("[Gemini Embedding] HTTP {} error: {}", response.statusCode(), body);
+                            response -> response.bodyToMono(String.class).defaultIfEmpty("").flatMap(body -> {
+                                log.warn("[Gemini Embedding] HTTP {} error: {}", response.statusCode(),
+                                        body.length() > 200 ? body.substring(0, 200) : body);
                                 return Mono.error(new RuntimeException(
-                                        "Gemini Embedding lỗi HTTP " + response.statusCode() + ": " + body));
+                                        "Gemini Embedding lỗi HTTP " + response.statusCode()));
                             }))
                     .bodyToMono(String.class)
-                    .timeout(Duration.ofSeconds(30))
-                    .retryWhen(Retry.backoff(3, Duration.ofSeconds(2)))
+                    .timeout(Duration.ofSeconds(6))
                     .block();
 
             JsonNode root = objectMapper.readTree(rawResponse);
@@ -331,7 +480,7 @@ public class GeminiClientService {
                 return root.get("embedding").get("values").toString(); // Trả về chuỗi JSON "[0.12, -0.34, ...]"
             }
         } catch (Exception e) {
-            log.error("[Gemini Embedding] Lỗi lấy hoặc parse vector embedding: ", e);
+            log.warn("[Gemini Embedding] Không lấy được vector embedding, chuyển sang so khớp cục bộ: {}", e.getMessage());
         }
         return null;
     }

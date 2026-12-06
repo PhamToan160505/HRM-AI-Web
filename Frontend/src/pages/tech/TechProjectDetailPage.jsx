@@ -25,6 +25,8 @@ import {
   Trash2,
   ListChecks,
   RefreshCw,
+  Lock,
+  Sparkles,
 } from 'lucide-react';
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
@@ -42,6 +44,8 @@ import ProjectHiringStatusCard from './components/ProjectHiringStatusCard';
 import TechGapRequisitionModal from './components/TechGapRequisitionModal';
 import ProjectSprintsBoard from './components/ProjectSprintsBoard';
 import ProjectSalesCommercialCard from './components/ProjectSalesCommercialCard';
+import StaffingRequestCreateModal from './components/StaffingRequestCreateModal';
+import StaffingRequestApprovalModal from './components/StaffingRequestApprovalModal';
 import {
   PROJECT_STATUS_CONFIG,
   PROJECT_ROLE_LABELS,
@@ -79,7 +83,18 @@ export default function TechProjectDetailPage() {
   const [hiringRefreshKey, setHiringRefreshKey] = useState(0);
   const [sprintRefreshKey, setSprintRefreshKey] = useState(0);
   const [openCrSprints, setOpenCrSprints] = useState([]);
+  const [sprintStatusById, setSprintStatusById] = useState({});
   const [availableSkills, setAvailableSkills] = useState([]);
+  const [projectStaffingRequests, setProjectStaffingRequests] = useState([]);
+  const [isStaffingReqCreateOpen, setIsStaffingReqCreateOpen] = useState(false);
+  const [staffingApprovalModal, setStaffingApprovalModal] = useState({ isOpen: false, initialRequestId: null });
+  const [cancellingStaffingReqId, setCancellingStaffingReqId] = useState(null);
+
+  const isSprintLockedById = (sprintId) => {
+    if (!sprintId) return false;
+    const st = sprintStatusById[sprintId];
+    return ['CLIENT_ACCEPTED', 'HANDED_OVER_TO_SALES', 'SUBMITTED_TO_CLIENT'].includes(st);
+  };
 
   useEffect(() => {
     api.get('/api/tech/skills').then((r) => setAvailableSkills(r.data?.data || [])).catch(() => {});
@@ -118,9 +133,10 @@ export default function TechProjectDetailPage() {
         }
         setRefreshing(true);
 
-        const [projRes, msRes] = await Promise.allSettled([
+        const [projRes, msRes, srRes] = await Promise.allSettled([
           api.get(`/api/tech/projects/${id}`),
           api.get(`/api/tech/projects/${id}/milestones`),
+          api.get(`/api/tech/projects/${id}/staffing-requests`),
         ]);
 
         if (projRes.status === 'fulfilled' && projRes.value?.data?.data) {
@@ -131,6 +147,10 @@ export default function TechProjectDetailPage() {
 
         if (msRes.status === 'fulfilled' && msRes.value?.data?.data) {
           setMilestoneSummary(msRes.value.data.data);
+        }
+
+        if (srRes.status === 'fulfilled' && Array.isArray(srRes.value?.data?.data)) {
+          setProjectStaffingRequests(srRes.value.data.data);
         }
       } catch (err) {
         console.error('Lỗi khi tải chi tiết dự án:', err);
@@ -161,9 +181,50 @@ export default function TechProjectDetailPage() {
         isMilestoneFormOpen ||
         activeDodMilestone ||
         isHiringModalOpen ||
-        deleteMilestoneTarget
+        deleteMilestoneTarget ||
+        isStaffingReqCreateOpen ||
+        staffingApprovalModal.isOpen
     ),
   });
+
+  // Hiển thị Toast Realtime tức thì khi yêu cầu xin cấp nhân sự được duyệt / từ chối hoặc có yêu cầu mới
+  useEffect(() => {
+    const handleNotif = (e) => {
+      const detail = e?.detail || {};
+      const type = String(detail.loai || '').toUpperCase();
+      if (type === 'TECH_STAFFING_REQUEST_APPROVED') {
+        toast?.show(
+          detail.tieuDe || 'Yêu cầu xin cấp nhân sự đã được duyệt',
+          detail.noiDung || 'Đội ngũ Kỹ thuật tham gia của dự án vừa được bổ sung thành viên mới.',
+          'success'
+        );
+        fetchProjectData(true);
+      } else if (type === 'TECH_STAFFING_REQUEST_REJECTED') {
+        toast?.show(
+          detail.tieuDe || 'Yêu cầu xin cấp nhân sự chưa được duyệt',
+          detail.noiDung || 'Quản lý Công nghệ đã phản hồi yêu cầu xin cấp nhân sự của bạn.',
+          'warning'
+        );
+        fetchProjectData(true);
+      }
+    };
+    window.addEventListener('hrm:notification', handleNotif);
+    return () => window.removeEventListener('hrm:notification', handleNotif);
+  }, [fetchProjectData, toast]);
+
+  const handleCancelStaffingRequest = async (reqItem) => {
+    if (!reqItem?.id || cancellingStaffingReqId) return;
+    try {
+      setCancellingStaffingReqId(reqItem.id);
+      await api.post(`/api/tech/staffing-requests/${reqItem.id}/cancel`);
+      toast?.show('Đã hủy yêu cầu', `Đã hủy phiếu xin cấp nhân sự ${reqItem.requestCode}.`, 'info');
+      await fetchProjectData(true);
+    } catch (err) {
+      toast?.show('Không thể hủy', err.response?.data?.message || 'Đã có lỗi xảy ra', 'error');
+    } finally {
+      setCancellingStaffingReqId(null);
+    }
+  };
 
   const handleInspectEngineer = async (userId) => {
     try {
@@ -219,6 +280,7 @@ export default function TechProjectDetailPage() {
       );
       toast?.show('Đã xóa', `Đã xóa mốc "${deleteMilestoneTarget.title}"`, 'success');
       setDeleteMilestoneTarget(null);
+      setSprintRefreshKey((k) => k + 1);
       await fetchProjectData(true);
     } catch (err) {
       toast?.show('Lỗi', err.response?.data?.message || 'Không thể xóa mốc tiến độ', 'error');
@@ -562,9 +624,15 @@ export default function TechProjectDetailPage() {
         projectId={projectData.id}
         activeMembers={activeMembers}
         refreshKey={sprintRefreshKey}
-        onOpenDod={(ms) => setActiveDodMilestone(ms)}
+        onOpenDod={(ms, sp) => setActiveDodMilestone(sp ? { ...ms, sprintId: sp.id, sprintStatus: sp.status } : ms)}
         onBoardLoaded={(b) => {
-          const list = (b?.sprints || []).filter(
+          const allSprints = b?.sprints || [];
+          const statusMap = {};
+          for (const s of allSprints) {
+            statusMap[s.id] = s.status;
+          }
+          setSprintStatusById(statusMap);
+          const list = allSprints.filter(
             (s) => s.sprintType === 'CHANGE_REQUEST' && ['PLANNED', 'IN_PROGRESS'].includes(s.status)
           );
           setOpenCrSprints(list);
@@ -633,6 +701,7 @@ export default function TechProjectDetailPage() {
                 label: ms.status,
                 badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
               };
+              const msLockedBySprint = isSprintLockedById(ms.sprintId);
               return (
                 <div
                   key={ms.id}
@@ -727,7 +796,7 @@ export default function TechProjectDetailPage() {
                       )}
                     </div>
 
-                    {canManage && (
+                    {canManage && !msLockedBySprint && (
                       <div className="flex items-center gap-2">
                         {ms.status !== 'COMPLETED' && (
                           <button
@@ -762,6 +831,15 @@ export default function TechProjectDetailPage() {
                           <Trash2 size={15} />
                         </button>
                       </div>
+                    )}
+                    {msLockedBySprint && (
+                      <span
+                        title="Sprint chứa mốc này đã được khách hàng nghiệm thu / đang bàn giao — không thể sửa hoặc xóa mốc."
+                        className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200"
+                      >
+                        <Lock size={11} />
+                        <span>Đã khóa nghiệm thu</span>
+                      </span>
                     )}
                   </div>
                 </div>
@@ -806,16 +884,45 @@ export default function TechProjectDetailPage() {
             )}
           </div>
 
-          {canManage && (
-            <button
-              type="button"
-              onClick={() => setIsStaffingOpen(true)}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline cursor-pointer"
-            >
-              <UserPlus size={14} />
-              <span>Quản lý phân bổ</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2 flex-wrap">
+            {isCurrentUserTechLead && !['COMPLETED', 'CANCELLED'].includes(projectData.status) && (
+              <button
+                type="button"
+                onClick={() => setIsStaffingReqCreateOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2557] hover:bg-blue-900 text-white text-xs font-bold shadow-2xs transition cursor-pointer"
+              >
+                <UserPlus size={14} />
+                <span>Xin cấp nhân sự</span>
+              </button>
+            )}
+
+            {canManage && projectStaffingRequests.filter((r) => r.status === 'PENDING').length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const firstPending = projectStaffingRequests.find((r) => r.status === 'PENDING');
+                  setStaffingApprovalModal({ isOpen: true, initialRequestId: firstPending?.id || null });
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold transition cursor-pointer"
+              >
+                <Sparkles size={13} className="text-amber-600" />
+                <span>
+                  Duyệt xin nhân sự ({projectStaffingRequests.filter((r) => r.status === 'PENDING').length})
+                </span>
+              </button>
+            )}
+
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => setIsStaffingOpen(true)}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline cursor-pointer"
+              >
+                <UserPlus size={14} />
+                <span>Quản lý phân bổ</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {activeMembers.length === 0 ? (
@@ -914,6 +1021,108 @@ export default function TechProjectDetailPage() {
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {/* Danh sách Yêu cầu xin cấp nhân sự của dự án */}
+        {projectStaffingRequests.length > 0 && (
+          <div className="pt-3.5 border-t border-slate-100 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                <Sparkles size={13} className="text-blue-600" />
+                <span>Yêu cầu xin cấp nhân sự ({projectStaffingRequests.length})</span>
+              </p>
+              {projectStaffingRequests.filter((r) => r.status === 'PENDING').length > 0 && (
+                <span className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                  {projectStaffingRequests.filter((r) => r.status === 'PENDING').length} yêu cầu đang chờ duyệt
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              {projectStaffingRequests.slice(0, 5).map((sr) => {
+                const rCfg = PROJECT_ROLE_LABELS[sr.requestedRole] || {
+                  shortLabel: sr.requestedRole,
+                  badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+                };
+                const stBadge =
+                  sr.status === 'APPROVED'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : sr.status === 'REJECTED'
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : sr.status === 'CANCELLED'
+                        ? 'bg-slate-100 text-slate-600 border-slate-200'
+                        : 'bg-amber-50 text-amber-800 border-amber-200';
+                const stLabel =
+                  sr.status === 'APPROVED'
+                    ? 'Đã duyệt cấp'
+                    : sr.status === 'REJECTED'
+                      ? 'Đã từ chối'
+                      : sr.status === 'CANCELLED'
+                        ? 'Đã hủy'
+                        : 'Chờ duyệt';
+
+                return (
+                  <div
+                    key={sr.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                  >
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono text-[10.5px] font-extrabold text-[#0F2557]">
+                          {sr.requestCode}
+                        </span>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${stBadge}`}>
+                          {stLabel}
+                        </span>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${rCfg.badgeClass}`}>
+                          +{sr.quantity} {rCfg.shortLabel} · {sr.allocationPercent}% tải
+                        </span>
+                        <span className="text-[10.5px] text-slate-400">
+                          Gửi bởi {sr.requesterName}
+                        </span>
+                      </div>
+                      <p className="text-[11.5px] text-slate-700 leading-snug">{sr.reason}</p>
+                      {sr.status === 'APPROVED' && (sr.assignedMembers || []).length > 0 && (
+                        <p className="text-[11px] text-emerald-800 font-semibold">
+                          Đã bổ sung:{' '}
+                          {sr.assignedMembers
+                            .map((m) => `${m.hoTen} (${m.allocationPercent}%)`)
+                            .join(', ')}
+                          {sr.reviewerName ? ` · Duyệt bởi ${sr.reviewerName}` : ''}
+                        </p>
+                      )}
+                      {sr.reviewNote && sr.status !== 'PENDING' && (
+                        <p className="text-[11px] text-slate-500 italic">Phản hồi: &ldquo;{sr.reviewNote}&rdquo;</p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {sr.status === 'PENDING' && canManage && (
+                        <button
+                          type="button"
+                          onClick={() => setStaffingApprovalModal({ isOpen: true, initialRequestId: sr.id })}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0F2557] hover:bg-blue-900 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          <Sparkles size={11} />
+                          <span>Xem gợi ý &amp; Duyệt</span>
+                        </button>
+                      )}
+                      {sr.status === 'PENDING' && currentUid != null && String(sr.requesterId) === String(currentUid) && (
+                        <button
+                          type="button"
+                          disabled={cancellingStaffingReqId === sr.id}
+                          onClick={() => handleCancelStaffingRequest(sr)}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-slate-600 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          {cancellingStaffingReqId === sr.id ? 'Đang hủy...' : 'Hủy yêu cầu'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -1108,6 +1317,7 @@ export default function TechProjectDetailPage() {
           initialData={editingMilestone}
           usedWeightByOthers={usedWeightByOthers}
           onSuccess={async () => {
+            setSprintRefreshKey((k) => k + 1);
             await fetchProjectData(true);
           }}
           onOpenDod={(ms) => {
@@ -1136,13 +1346,23 @@ export default function TechProjectDetailPage() {
                 <div className="w-11 h-11 rounded-2xl bg-rose-50 text-rose-600 border border-rose-100 flex items-center justify-center shrink-0">
                   <Trash2 size={20} />
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <h3 className="text-sm font-bold text-slate-900">Xác nhận xóa mốc tiến độ</h3>
                   <p className="text-xs text-slate-600 leading-relaxed">
                     Bạn có chắc chắn muốn xóa mốc{' '}
-                    <strong className="text-slate-900">{deleteMilestoneTarget.title}</strong> không? Các
-                    worklog từng gắn vào mốc này vẫn được giữ nguyên.
+                    <strong className="text-slate-900">{deleteMilestoneTarget.title}</strong> không?
                   </p>
+                  <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-[11px] text-rose-900 space-y-1 leading-relaxed">
+                    <p className="font-bold text-rose-800 flex items-center gap-1">
+                      <AlertTriangle size={12} className="text-rose-600 shrink-0" />
+                      <span>Cảnh báo ảnh hưởng dữ liệu liên quan:</span>
+                    </p>
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      <li>Toàn bộ Task con và tiêu chí Checklist DoD ({deleteMilestoneTarget.dodTotalCount || 0} mục) gắn với mốc này sẽ bị xóa vĩnh viễn.</li>
+                      <li>Trọng số Sprint ({deleteMilestoneTarget.weightPercent}%) và % tiến độ tổng thể của Dự án sẽ tự động tính lại.</li>
+                      <li>Các Worklog đã ghi vẫn được giữ lại để đối soát giờ công, nhưng sẽ bị gỡ liên kết khỏi mốc này.</li>
+                    </ul>
+                  </div>
                 </div>
               </div>
 
@@ -1169,13 +1389,18 @@ export default function TechProjectDetailPage() {
           document.body
         )}
 
-      {/* DoD Checklist Modal — mở quyền quản lý DoD cho cả Quản lý Phòng CN & Tech Lead dự án */}
+      {/* DoD Checklist Modal — mở quyền quản lý DoD cho cả Quản lý Phòng CN & Tech Lead dự án (tự khóa readOnly nếu Sprint đã nghiệm thu) */}
       <MilestoneDodModal
         isOpen={Boolean(activeDodMilestone)}
         onClose={() => setActiveDodMilestone(null)}
         projectId={projectData?.id}
         milestone={activeDodMilestone}
         canManage={canManageAgile}
+        readOnly={Boolean(
+          (activeDodMilestone?.sprintStatus &&
+            ['CLIENT_ACCEPTED', 'HANDED_OVER_TO_SALES', 'SUBMITTED_TO_CLIENT'].includes(activeDodMilestone.sprintStatus)) ||
+            isSprintLockedById(activeDodMilestone?.sprintId)
+        )}
         onDodUpdated={() => {
           fetchProjectData(true);
           setSprintRefreshKey((k) => k + 1);
@@ -1224,6 +1449,37 @@ export default function TechProjectDetailPage() {
           project={projectData}
           availableSkills={availableSkills}
           onSuccess={() => setHiringRefreshKey((k) => k + 1)}
+        />
+      )}
+      {/* Modal Xin cấp nhân sự (Tech Lead của dự án) */}
+      {isCurrentUserTechLead && (
+        <StaffingRequestCreateModal
+          isOpen={isStaffingReqCreateOpen}
+          onClose={() => setIsStaffingReqCreateOpen(false)}
+          project={projectData}
+          availableSkills={availableSkills}
+          onCreated={async () => {
+            await fetchProjectData(true);
+          }}
+        />
+      )}
+
+      {/* Modal Xem gợi ý kỹ sư & Duyệt yêu cầu xin cấp nhân sự (Trưởng phòng / Giám đốc CN) */}
+      {canManage && (
+        <StaffingRequestApprovalModal
+          isOpen={staffingApprovalModal.isOpen}
+          onClose={() => setStaffingApprovalModal({ isOpen: false, initialRequestId: null })}
+          requests={projectStaffingRequests}
+          initialRequestId={staffingApprovalModal.initialRequestId}
+          onInspectEngineer={handleInspectEngineer}
+          onOpenGapHiring={() => {
+            setStaffingApprovalModal({ isOpen: false, initialRequestId: null });
+            setIsHiringModalOpen(true);
+          }}
+          onActionSuccess={async () => {
+            await fetchProjectData(true);
+            setSprintRefreshKey((k) => k + 1);
+          }}
         />
       )}
     </div>

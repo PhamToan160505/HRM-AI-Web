@@ -207,3 +207,83 @@ DANH SÁCH TÍNH NĂNG ĐÃ HOÀN THÀNH:
   + Backend: Không chỉnh sửa (tái sử dụng trọn vẹn API GET /api/tech-sales/my-tasks, PUT /api/tech-sales/tasks/{id}/status và WebSocket hrm:tech-sync)
   + Frontend: MySprintTasksTab.jsx, SprintTaskKanbanCard.jsx, SprintTaskDetailModal.jsx, SprintTaskCelebration.jsx, sprintTaskMotion.js, index.css, package.json (canvas-confetti, @dnd-kit/core)
 --------------------------------------------------
+
+
+17. Quản trị Sửa/Xóa Sprint, Milestone, Task, DoD theo Trạng thái, Cảnh báo Ảnh hưởng Dữ liệu & Khóa Nghiệm thu
+- Ngày hoàn thành: 2026-12-05 12:35
+- Mô tả: Bổ sung đầy đủ chức năng Chỉnh sửa & Xóa đối với Sprint, Milestone (kèm nút + Thêm Milestone khi quỹ trọng số < 100%), Task và từng tiêu chí DoD trong Popup Checklist Nghiệm thu Mốc (DoD) khi Sprint đang ở trạng thái cho phép chỉnh sửa (Kế hoạch PLANNED, Đang triển khai IN_PROGRESS, Cần sửa lại REWORK_REQUIRED), đồng thời ẩn hoàn toàn trên giao diện và chặn cứng 409 Conflict ở tầng Backend đối với toàn bộ thao tác Sửa/Xóa/Thêm/Đổi trạng thái/Duyệt/DoD trên các Sprint, Milestone, Task và DoD đã được Khách hàng nghiệm thu (CLIENT_ACCEPTED) hoặc đang trong quy trình bàn giao (HANDED_OVER_TO_SALES, SUBMITTED_TO_CLIENT) kèm huy hiệu "Đã khóa nghiệm thu". Mọi hộp thoại Sửa và Xóa (kể cả Sửa/Xóa DoD) đều hiển thị khung Cảnh báo Ảnh hưởng Dữ liệu Liên quan trực tiếp theo số liệu thực tế (số Milestone/Task/Task đã hoàn tất/DoD bị tác động, ảnh hưởng chốt chặn Quality Gate 95% ↔ 100% khi bật/tắt hoặc xóa tiêu chí DoD Bắt buộc/đã nghiệm thu hoặc rơi dưới ngưỡng khuyến nghị 3 DoD, thay đổi quỹ trọng số Mô hình B, tính lại % tiến độ Sprint & Dự án, bảo toàn lịch sử Worklog chỉ gỡ liên kết, tự hoàn phiếu Change Request về READY_FOR_SPRINT khi xóa Sprint CR, tự reset tiến độ Milestone về 0% khi xóa Task DONE cuối) kèm ô tích xác nhận an toàn cho các thao tác xóa có tác động cao.
+- Thành phần liên quan:
+  + Backend: TechSalesDtos (UpdateSprintRequest, SaveSprintMilestoneRequest), TechSalesIntegrationController (PUT/DELETE /api/tech-sales/sprints/{id}, POST /api/tech-sales/sprints/{id}/milestones, PUT/DELETE /api/tech-sales/milestones/{id}), TechSalesIntegrationService (requireSprintEditable, requireMilestoneSprintEditable, CRUD & cascade CR rollback), TechMilestoneService (khóa Sprint nghiệm thu), TechMilestoneDodController & TechMilestoneDodService (PUT/DELETE DoD + đồng bộ tiến độ Quality Gate + khóa DoD khi Sprint đã nghiệm thu), TechSalesIntegrationTest
+  + Frontend: SprintCrudImpactModals.jsx (EditSprintModal, SaveSprintMilestoneModal, ConfirmDeleteAgileItemModal, ImpactWarningBox), ProjectSprintsBoard.jsx, MilestoneDodModal.jsx (nút Sửa/Xóa DoD kèm cảnh báo Quality Gate & tự ẩn khi readOnly), MilestoneFormModal.jsx, TechProjectDetailPage.jsx
+--------------------------------------------------
+
+
+18. Luồng Xin cấp Nhân sự cho Dự án (Tech Lead → Trưởng phòng / Giám đốc Công nghệ) kèm Tự động Gợi ý Kỹ sư & Đồng bộ Realtime
+- Ngày hoàn thành: 2026-12-05 12:59
+- Mô tả: Xây dựng quy trình xin cấp bổ sung nhân sự kỹ thuật cho dự án theo thời gian thực giữa Tech Lead của dự án và cấp Quản lý Phòng Công nghệ (Trưởng phòng Công nghệ, Giám đốc Công nghệ):
+  + Tech Lead gửi yêu cầu ngay tại khung "Đội ngũ Kỹ thuật tham gia" trên trang Chi tiết Dự án (chỉ hiển thị & cho phép Tech Lead đang active của chính dự án đó thực hiện), mở Popup chọn vai trò nhân sự cần bổ sung (Backend, Frontend, Fullstack, Mobile, QA/Tester, DevOps, UI/UX, Tech Lead), số lượng (1–5), % tải dự kiến, cấp bậc tối thiểu, mức độ ưu tiên, kỹ năng chuyên môn trọng tâm và lý do chi tiết.
+  + Sự kiện được đẩy Realtime ngay lập tức qua WebSocket (/topic/tech-updates) và Thông báo chuông tới toàn bộ Trưởng phòng Công nghệ & Giám đốc Công nghệ kèm hộp thư chờ duyệt nổi bật trên Dashboard Quản lý Dự án (hỗ trợ bấm thông báo mở thẳng phiếu duyệt ?staffingRequestId=...).
+  + Hệ thống tự động loại trừ các thành viên đã có trong dự án và chạy thuật toán chấm điểm gợi ý kỹ sư phù hợp nhất (0–100 điểm) dựa trên kỹ năng yêu cầu / Tech Stack dự án, độ khớp vai trò & lịch sử dự án, chứng thực kỹ năng và % công suất trống (ghế chờ Bench), kèm danh sách lý do gợi ý minh bạch và cảnh báo quá tải (> 100%).
+  + Trưởng phòng / Giám đốc Công nghệ chọn 1 hoặc nhiều kỹ sư phù hợp (có thể tinh chỉnh vai trò & % tải trước khi duyệt), bấm "Duyệt yêu cầu & Cấp nhân sự" (chặn duyệt trùng 409 Conflict) — hệ thống tự động gọi addMember bổ sung thành viên vào dự án, gửi thông báo cho kỹ sư mới và đẩy thông báo + sự kiện Realtime trực tiếp về Dashboard Tech Lead để danh sách "Đội ngũ Kỹ thuật tham gia" cập nhật tức thì không cần F5. Hỗ trợ Từ chối yêu cầu (kèm lý do), Tech Lead tự hủy phiếu đang chờ duyệt và chuyển nhanh sang Đề xuất tuyển dụng HR khi thiếu nguồn nội bộ.
+- Thành phần liên quan:
+  + Backend: V39__tech_project_staffing_requests.sql, TechStaffingRequestStatus, TechProjectStaffingRequest, TechProjectStaffingRequestRepository, TechStaffingRequestDtos, TechStaffingRequestService, TechStaffingRequestController, TechStaffingRequestTest
+  + Frontend: StaffingRequestCreateModal.jsx, StaffingRequestApprovalModal.jsx, TechProjectDetailPage.jsx, TechProjectListPage.jsx, MyTechProjectsPage.jsx
+--------------------------------------------------
+
+
+19. Tạo Nhóm Thảo luận Dự án Công nghệ từ Thẻ Dự án của Tech Lead & Tự động Đồng bộ Thành viên Giám sát
+- Ngày hoàn thành: 2026-12-05 13:42
+- Mô tả: Bổ sung nút "Tạo nhóm" ngay trên từng thẻ dự án trong Tab "Dự án của tôi" dành cho Tech Lead của dự án đó (sau khi tạo tự động chuyển thành nút "Nhóm chat" mở thẳng đúng phòng chat dự án cho toàn bộ thành viên dự án):
+  + Mở rộng phân hệ Chat (ChatGroupType.PROJECT, cột tech_project_id UNIQUE trên bảng chat_groups): mỗi dự án Công nghệ liên kết tối đa 1 nhóm thảo luận riêng (tránh tạo trùng).
+  + Chỉ Tech Lead đang active của chính dự án đó mới có quyền khởi tạo nhóm (@techAccess.isProjectTechLead + kiểm tra lại tại Service).
+  + Khi Tech Lead bấm "Tạo nhóm", hệ thống lập tức tạo nhóm mới "[Mã dự án] Tên dự án" xuất hiện ngay bên Tab Thảo luận, tự động thêm toàn bộ thành viên hiện tại đang hoạt động của dự án đồng thời tự động thêm Giám đốc Công nghệ (GIAM_DOC_PHONG_BAN) và Trưởng phòng Công nghệ (TRUONG_PHONG) vào nhóm để giám sát, gửi thông báo kèm link vào thẳng nhóm cho từng thành viên và đẩy sự kiện cập nhật giao diện Tab Thảo luận.
+  + Tự động đồng bộ 2 chiều với biến động nhân sự dự án: khi có kỹ sư mới được cấp/thêm vào dự án (kể cả qua luồng duyệt Xin cấp nhân sự) sẽ tự động được thêm vào nhóm chat dự án; khi thành viên rời dự án sẽ tự gỡ khỏi nhóm nhưng luôn giữ Giám đốc Công nghệ và Trưởng phòng Công nghệ ở lại giám sát. Hiển thị nhãn phân biệt "Nhóm Dự án" kèm vai trò cụ thể của từng thành viên (Tech Lead dự án, Backend/Frontend/QA..., Giám đốc/Trưởng phòng Công nghệ • Giám sát) trong danh sách thành viên nhóm chat.
+- Thành phần liên quan:
+  + Backend: V40__tech_project_chat_groups.sql, ChatGroupType, ChatGroup, ChatGroupRepository, ChatGroupMemberRepository, ChatGroupService, ChatGroupController (POST /api/chat/groups/project/{projectId}), TechProjectResponse (chatGroupId), TechProjectService (tự đồng bộ thêm/gỡ thành viên dự án), ProjectChatGroupTest
+  + Frontend: chat.service.js, MyTechProjectsPage.jsx (nút Tạo nhóm / Nhóm chat), GroupChatPage.jsx (?groupId & hiển thị Nhóm Dự án), ChatWindow.jsx, AppLayout.jsx
+--------------------------------------------------
+
+
+
+20. Nâng cấp Tab Thảo luận theo Phong cách Zalo PC & Quản trị Nhóm Dự án (Thêm/Xóa thành viên, Rời nhóm, Giải tán nhóm)
+- Ngày hoàn thành: 2026-12-05 20:50
+- Mô tả: Nâng cấp toàn diện giao diện và nghiệp vụ Tab Thảo luận (/employee/chat, /manager/chat, /director/chat, /ceo/chat, /admin/chat) thành không gian Group Chat 3 cột kiểu Zalo PC giữ nguyên nhận diện xanh hải quân doanh nghiệp (#0F2557 / #1E3A8A) của HRM AI, kết hợp đầy đủ tính năng giao tiếp nhóm hiện đại và hệ thống phân quyền quản trị Nhóm Dự án 2 lớp (Frontend + Backend):
+  + Bố cục 3 cột chuẩn Zalo PC: Cột trái hiển thị danh sách nhóm kèm ô tìm kiếm, bộ lọc (Tất cả / Dự án / Chưa đọc), xem trước tin nhắn cuối, thời gian tương đối và huy hiệu đếm số tin chưa đọc; Cột giữa là khung hội thoại phân chia mốc ngày, gom cụm tin nhắn liên tiếp cùng người gửi, thanh tin nhắn đã ghim trên cùng, thanh tìm kiếm trong đoạn chat, avatar "Đã xem", chỉ báo đang soạn tin và nút cuộn nhanh xuống cuối; Cột phải là bảng Thông tin nhóm (ẩn/mở linh hoạt) gồm 3 mục: Thành viên, Tin nhắn đã ghim và Kho lưu trữ 3 tab Ảnh / File / Link.
+  + Bộ tính năng tương tác chuẩn Zalo PC: Trả lời trích dẫn (Reply/Quote) bấm nhảy & highlight về tin nhắn gốc; Thả cảm xúc nhanh 6 biểu tượng (👍 ❤️ 😂 🎉 👀 🔥) đồng bộ tức thì kèm danh sách người thả; Ghim/Bỏ ghim tin nhắn quan trọng; Gửi ảnh/tệp đính kèm lên tới 15MB (hỗ trợ dán ảnh chụp màn hình trực tiếp bằng Ctrl+V từ clipboard, xem ảnh phóng to Lightbox, tải tệp tin an toàn); Tạo và tham gia Bình chọn (Poll) chọn 1 hoặc nhiều phương án với thanh tỷ lệ phần trăm và quyền đóng bình chọn; bảo toàn toàn bộ tính năng sẵn có (@AI-pv, @AI-pl, @All/@thành viên gửi email, thu hồi tin nhắn 2 chế độ).
+  + Bộ 3 quyền Quản trị Nhóm Dự án (áp dụng riêng cho ChatGroupType.PROJECT, nhóm Phòng ban & Ban Giám Đốc giữ nguyên chế độ đồng bộ hệ thống, tuyệt đối không làm ảnh hưởng dữ liệu thành viên kỹ thuật/Task/Worklog dự án):
+    * Thêm thành viên & Xóa thành viên: Chỉ Tech Lead đang active của dự án, Trưởng phòng Công nghệ và Giám đốc Công nghệ có quyền thực hiện; hỗ trợ tìm kiếm & lọc theo phòng ban để mời TẤT CẢ nhân sự đang hoạt động trong toàn công ty (bao gồm Kinh doanh, Nhân sự, Kế toán...) vào phối hợp dự án, bảo vệ không cho Tech Lead xóa Giám đốc/Trưởng phòng Công nghệ đang giám sát.
+    * Rời nhóm: Mọi thành viên trong Nhóm Dự án đều có thể tự rời nhóm kèm hộp thoại xác nhận và tin nhắn hệ thống thông báo trong nhóm.
+    * Giải tán nhóm: Chỉ duy nhất Tech Lead đang phụ trách dự án có quyền giải tán nhóm vĩnh viễn (yêu cầu hộp thoại cảnh báo mạnh + xác nhận an toàn, xóa sạch dữ liệu bình chọn/cảm xúc/tin nhắn/thành viên nhóm, thông báo tức thì cho các thành viên khác và tự động chuyển nút trên thẻ dự án về lại "Tạo nhóm").
+- Thành phần liên quan:
+  + Backend: V41__zalo_style_group_chat_upgrade.sql, GroupMessage, GroupMessageReaction, GroupPoll, GroupPollOption, GroupPollVote, GroupMessageRepository, GroupMessageReactionRepository, GroupPollRepository, GroupPollOptionRepository, GroupPollVoteRepository, ChatGroupMemberRepository, ChatWorkspaceService, ChatGroupController, ChatWebSocketController, ChatWorkspaceServiceTest
+  + Frontend: chat.service.js, GroupChatPage.jsx, ChatWindow.jsx, ChatRightSidebar.jsx, ChatGroupModals.jsx
+--------------------------------------------------
+
+
+
+21. Ghim nhóm thảo luận cá nhân (Personal Pin Group) trên Tab Thảo luận
+- Ngày hoàn thành: 2026-12-05 22:00
+- Mô tả: Bổ sung tính năng Ghim / Bỏ ghim bất kỳ nhóm thảo luận nào (Nhóm Dự án, Nhóm Phòng ban, Nhóm Ban Giám Đốc) giúp người dùng ghim các nhóm quan trọng lên đầu danh sách hội thoại trên Dashboard của riêng mình:
+  + Lưu trữ độc lập theo từng cặp (group_id, user_id) bằng 2 cột is_pinned và pinned_at trực tiếp trên bảng chat_group_members (migration V42): thao tác ghim/bỏ ghim của mỗi cá nhân hoàn toàn tách biệt, không phát sự kiện WebSocket và tuyệt đối không ảnh hưởng thứ tự hay hiển thị trên Dashboard của bất kỳ thành viên nào khác.
+  + Tự động sắp xếp nhóm đã ghim lên đầu danh sách (nhóm mới ghim nhất lên trên cùng, tiếp theo là các nhóm khác theo thời điểm có hoạt động gần nhất) kèm khu vực phân tách "Đã ghim" và "Hội thoại khác" trực quan, huy hiệu ghim xanh hải quân trên avatar nhóm.
+  + Hỗ trợ ghim/bỏ ghim nhanh tại 3 vị trí tiện lợi: trực tiếp khi di chuột lên từng thẻ nhóm ở cột trái, trên thanh tiêu đề khung hội thoại (Header) và trong bảng Thông tin hội thoại bên phải, có phản hồi tức thì (optimistic UI) và đồng bộ bền vững qua API POST /api/chat/groups/{groupId}/pin.
+- Thành phần liên quan:
+  + Backend: V42__personal_pin_chat_groups.sql, ChatGroupMember, ChatWorkspaceService (togglePinGroup & sắp xếp ưu tiên isPinned/pinnedAt), ChatGroupController (POST /api/chat/groups/{groupId}/pin), ChatWorkspaceServiceTest
+  + Frontend: chat.service.js (togglePinGroup), GroupChatPage.jsx, ChatWindow.jsx, ChatRightSidebar.jsx
+--------------------------------------------------
+
+
+
+22. Chuẩn hóa & Cơ chế Fallback Cục bộ cho 3 Trợ lý AI (@AI-pv, @AI-pl trong Tab Thảo luận và AI Chatbot)
+- Ngày hoàn thành: 2026-12-06 12:28 (Bổ sung 5 Tool cấp Phòng ban / Quản lý — Danh mục Dự án Công nghệ get_tech_projects_portfolio, Chi tiết Dự án, Chấm công phòng, Đơn chờ duyệt phòng, Tuyển dụng & Xin cấp nhân sự — cùng hỗ trợ gọi đa công cụ 2 vòng và khắc phục triệt để lỗi Trưởng phòng Công nghệ hỏi số dự án trả về 0: 2026-12-06 12:43; Bổ sung Bản đồ Điều hướng Tab chuẩn hóa HrmNavigationGuide chống bịa đặt và tự động chỉ dẫn chính xác tới đúng mục con & Tab theo vai trò cho mọi dữ liệu chưa cài đặt AI, đồng thời bổ sung chi tiết Sprint hiện tại & hạn chót bàn giao cho @AI-pv/@AI-pl/AI Chatbot: 2026-12-06 13:08; Bổ sung Tầng Rào chắn Phân quyền RBAC & Bảo mật B-10 cứng AiSecurityPolicyGuard chạy trước Gemini/Cache/Fallback cho cả 3 con AI — chặn tuyệt đối hỏi mã nhân viên/hồ sơ/lương của cấp trên hoặc ngang cấp theo chức danh & họ tên, khóa kênh công khai @AI-pl và giới hạn chéo phòng ban: 2026-12-06 20:34)
+- Mô tả: Chuẩn hóa toàn bộ kiến trúc, bảo mật quyền riêng tư (RBAC & B-10), ngữ cảnh dự án/nhóm và xây dựng bộ máy dự phòng cục bộ (Deterministic Local Fallback) tự động kích hoạt khi không gọi được Google Gemini API (hết quota 429, lỗi API key 401/403, timeout, lỗi model hoặc mất mạng) cho cả 3 con AI:
+  + Gia cố GeminiClientService: Thêm chuỗi model dự phòng (primary -> gemini-2.5-flash-lite / gemini-2.5-flash / gemini-2.0-flash), chỉ retry lỗi tạm thời (không retry mù lỗi 400/401/403/404), giới hạn timeout tương tác 18s (embedding 6s) và cơ chế ngắt mạch nhanh (cooldown 45s-120s) giúp cả 3 AI không bao giờ bị treo chờ lâu khi Gemini gián đoạn.
+  + Chuẩn hóa tách bạch 3 chế độ (AiAssistantMode: CHATBOT_PERSONAL, GROUP_PRIVATE @AI-pv, GROUP_PUBLIC @AI-pl):
+    * Khắc phục lỗ hổng trộn lịch sử nhóm: @AI-pl CHỈ đọc tin nhắn công khai (privateUserId IS NULL) và chặn tuyệt đối truy vấn dữ liệu cá nhân nhạy cảm (hướng dẫn chuyển sang @AI-pv / AI Chatbot); @AI-pv CHỈ đọc tin công khai + tin riêng của chính người hỏi (tuyệt đối không đọc @AI-pv của thành viên khác); tối ưu batch-load tên người gửi tránh N+1 query; nhận diện @AI-pv/@AI-pl không phân biệt hoa thường.
+    * Chuẩn hóa phân cấp Role khớp chính xác enum hệ thống (ADMIN > CEO > GIAM_DOC_PHONG_BAN > TRUONG_PHONG > NHAN_VIEN), bổ sung ngữ cảnh Dự án Công nghệ liên kết (bảo mật B-10, không lộ giá trị hợp đồng/ngân sách) và mở rộng 7 Function Calling Tools (nhân sự phòng ban, báo cáo lương, danh sách phòng ban, chấm công cá nhân, đơn từ cá nhân, dự án & task cá nhân, tổng quan dự án nhóm).
+  + Bộ máy Fallback Cục bộ (HrmAiFallbackService): Khi Gemini lỗi ở Lượt 1 hoặc Lượt 2 (sau khi đã chạy Tool), tự động phân tích câu hỏi tiếng Việt (hỗ trợ cả không dấu), truy vấn trực tiếp dữ liệu sống từ DB theo đúng quyền RBAC/B-10 (tóm tắt hội thoại nhóm theo đúng phạm vi riêng/công khai, thành viên nhóm, tiến độ Dự án/Sprint/Milestone/Task, nhân sự phòng ban & cấp dưới, trạng thái báo cáo lương, chấm công, đơn từ cá nhân), so khớp FaqCache cục bộ không cần Embedding, tra Kho Tri thức nghiệp vụ HRM AI có sẵn, KHÔNG lộ raw error/stacktrace và KHÔNG lưu câu trả lời dự phòng vào FAQ Cache.
+  + Chuẩn hóa giao diện Frontend: ChatWindow render câu trả lời @AI-pv / @AI-pl bằng ReactMarkdown, hiển thị nhãn phân biệt @AI-pv (Riêng tư) / @AI-pl (Công khai) + huy hiệu "Dự phòng cục bộ" và chỉ báo trạng thái AI_THINKING (riêng tư với @AI-pv); ChatWidget đồng bộ Navy HRM AI, thêm nút xóa lịch sử chat, hiển thị huy hiệu chế độ dự phòng cục bộ và nút Thử lại khi mất kết nối máy chủ.
+- Thành phần liên quan:
+  + Backend: AiAssistantMode, AiReplyResult, GeminiClientService, HrmAiFallbackService, ChatbotService, ChatController, ChatWebSocketController, GroupMessageRepository, ChatbotFallbackTest
+  + Frontend: ChatWindow.jsx, ChatWidget.jsx
+--------------------------------------------------

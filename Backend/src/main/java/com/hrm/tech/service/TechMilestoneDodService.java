@@ -16,6 +16,7 @@ import com.hrm.tech.repository.TechProjectMilestoneRepository;
 import com.hrm.tech.repository.TechProjectRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -51,6 +52,9 @@ public class TechMilestoneDodService {
     private final TechProjectRepository projectRepository;
     private final UserRepository userRepository;
     private final CloudinaryService cloudinaryService;
+
+    @Autowired(required = false)
+    private JdbcTemplate jdbcTemplate;
 
     @Autowired
     public TechMilestoneDodService(
@@ -93,6 +97,7 @@ public class TechMilestoneDodService {
     public TechDodItemResponse createDodItem(Long milestoneId, CreateTechDodItemRequest req, Long actorId) {
         TechProjectMilestone milestone = milestoneRepository.findById(milestoneId)
                 .orElseThrow(() -> AppException.notFound("Không tìm thấy mốc tiến độ với ID: " + milestoneId));
+        assertMilestoneSprintNotLocked(milestone.getSprintId(), "thêm tiêu chí DoD");
 
         TechMilestoneDodItem item = TechMilestoneDodItem.builder()
                 .milestone(milestone)
@@ -111,12 +116,16 @@ public class TechMilestoneDodService {
     public TechDodItemResponse updateDodItem(Long itemId, UpdateTechDodItemRequest req, Long actorId) {
         TechMilestoneDodItem item = dodItemRepository.findById(itemId)
                 .orElseThrow(() -> AppException.notFound("Không tìm thấy tiêu chí DoD với ID: " + itemId));
+        if (item.getMilestone() != null) {
+            assertMilestoneSprintNotLocked(item.getMilestone().getSprintId(), "chỉnh sửa tiêu chí DoD");
+        }
 
         if (req.getTitle() != null && !req.getTitle().trim().isEmpty()) {
             item.setTitle(req.getTitle().trim());
         }
         if (req.getDescription() != null) {
-            item.setDescription(req.getDescription().trim());
+            String trimmedDesc = req.getDescription().trim();
+            item.setDescription(trimmedDesc.isEmpty() ? null : trimmedDesc);
         }
         if (req.getIsRequired() != null) {
             item.setIsRequired(req.getIsRequired());
@@ -146,6 +155,9 @@ public class TechMilestoneDodService {
     public TechDodItemResponse toggleDodItem(Long itemId, Boolean completed, String notes, Long actorId) {
         TechMilestoneDodItem item = dodItemRepository.findById(itemId)
                 .orElseThrow(() -> AppException.notFound("Không tìm thấy tiêu chí DoD với ID: " + itemId));
+        if (item.getMilestone() != null) {
+            assertMilestoneSprintNotLocked(item.getMilestone().getSprintId(), "thay đổi trạng thái tiêu chí DoD");
+        }
 
         boolean targetStatus = completed != null ? completed : !Boolean.TRUE.equals(item.getIsCompleted());
         item.setIsCompleted(targetStatus);
@@ -189,8 +201,32 @@ public class TechMilestoneDodService {
     public void deleteDodItem(Long itemId) {
         TechMilestoneDodItem item = dodItemRepository.findById(itemId)
                 .orElseThrow(() -> AppException.notFound("Không tìm thấy tiêu chí DoD với ID: " + itemId));
+        if (item.getMilestone() != null) {
+            assertMilestoneSprintNotLocked(item.getMilestone().getSprintId(), "xóa tiêu chí DoD");
+        }
         dodItemRepository.delete(item);
         log.info("[Tech] Đã xóa tiêu chí DoD ID {}", itemId);
+    }
+
+    private void assertMilestoneSprintNotLocked(Long sprintId, String actionLabel) {
+        if (sprintId == null || jdbcTemplate == null) {
+            return;
+        }
+        List<String> statuses = jdbcTemplate.query(
+                "SELECT status FROM tech_project_sprints WHERE id = ?",
+                (rs, rowNum) -> rs.getString("status"),
+                sprintId
+        );
+        if (statuses.isEmpty()) {
+            return;
+        }
+        String st = statuses.get(0);
+        if ("CLIENT_ACCEPTED".equalsIgnoreCase(st)) {
+            throw AppException.conflict("Sprint chứa mốc này đã được khách hàng nghiệm thu — hệ thống đã khóa, không thể " + actionLabel + "!");
+        }
+        if ("HANDED_OVER_TO_SALES".equalsIgnoreCase(st) || "SUBMITTED_TO_CLIENT".equalsIgnoreCase(st)) {
+            throw AppException.conflict("Sprint chứa mốc này đang chờ bàn giao / nghiệm thu với khách hàng — không thể " + actionLabel + "!");
+        }
     }
 
     // --- Architecture Documents Management ---
