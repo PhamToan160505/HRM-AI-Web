@@ -98,7 +98,9 @@ public class TechSalesIntegrationService {
             }
         }
 
-        Long techDeptId = handoffService.findTechDepartmentId();
+        Long techDeptId = isTechManager(actor) && actor.getDepartmentId() != null
+                ? actor.getDepartmentId()
+                : handoffService.findTechDepartmentId();
         List<User> techEngineers = techDeptId == null ? List.of() : userRepository.findByDepartmentId(techDeptId).stream()
                 .filter(u -> Boolean.TRUE.equals(u.getActive()))
                 .filter(u -> u.getRole() == Role.NHAN_VIEN || u.getRole() == Role.TRUONG_PHONG)
@@ -159,7 +161,9 @@ public class TechSalesIntegrationService {
     @Transactional(readOnly = true)
     public TechSalesInboxSummaryResponse getTechInboxSummary(Long actorId) {
         User actor = requireUser(actorId);
-        Long techDeptId = handoffService.findTechDepartmentId();
+        Long techDeptId = isTechManager(actor) && actor.getDepartmentId() != null
+                ? actor.getDepartmentId()
+                : handoffService.findTechDepartmentId();
         long pendingReviews = techDeptId == null ? 0
                 : queryCount("SELECT COUNT(*) FROM sales_quotations WHERE status = 'PENDING_TECHNICAL' AND technical_department_id = ?", techDeptId);
         long pendingHandovers = techDeptId == null ? 0

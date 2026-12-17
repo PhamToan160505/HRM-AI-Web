@@ -60,10 +60,17 @@ public class CrossDeptHandoffService {
     }
 
     public Long findTechDepartmentId() {
-        return departmentRepository.findAll().stream()
+        List<Department> candidates = departmentRepository.findAll().stream()
                 .filter(d -> isTechDepartmentName(d.getTenPhong()))
+                .toList();
+        if (candidates.isEmpty()) return null;
+        if (candidates.size() == 1) return candidates.get(0).getId();
+        return candidates.stream()
+                .max(Comparator
+                        .comparingLong((Department d) -> userRepository.countByDepartmentIdAndActiveTrue(d.getId()))
+                        .thenComparingInt(d -> d.getTenPhong() != null && d.getTenPhong().trim().toLowerCase().contains("công nghệ") ? 1 : 0)
+                        .thenComparing(Department::getId, Comparator.reverseOrder()))
                 .map(Department::getId)
-                .findFirst()
                 .orElse(null);
     }
 

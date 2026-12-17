@@ -14,7 +14,13 @@ public final class SalesCommands {
             @Size(max=30) String taxCode, @Email @Size(max=150) String email,
             @Size(max=30) String phone, @Size(max=500) String address,
             @Size(max=150) String source, @Size(max=10000) String notes,
-            @NotNull Long ownerId, @NotNull Boolean active, @NotNull Long version) {}
+            Long ownerId, @NotNull Boolean active, @NotNull Long version,
+            Boolean autoAssign, Long assignTeamId) {
+        public Customer(String name, String taxCode, String email, String phone, String address,
+                String source, String notes, Long ownerId, Boolean active, Long version) {
+            this(name, taxCode, email, phone, address, source, notes, ownerId, active, version, false, null);
+        }
+    }
 
     public record Contact(@NotBlank @Size(max=150) String name,
             @Size(max=150) String jobTitle, @Email @Size(max=150) String email,
@@ -85,4 +91,71 @@ public final class SalesCommands {
             boolean signerAuthorityConfirmed, boolean signedCopyVerified) {}
 
     public record Handover(@NotNull Long recipientDepartmentId) {}
+
+    public record SalesTeamCommand(
+            @NotBlank @Size(max = 40) String code,
+            @NotBlank @Size(max = 150) String name,
+            Long leadUserId,
+            @Size(max = 1000) String description,
+            @NotNull Boolean active) {}
+
+    public record SalesMemberProfileCommand(
+            Long teamId,
+            @NotBlank @Size(max = 40) String salesTitle,
+            @NotNull @DecimalMin("0") @Digits(integer = 15, fraction = 2) BigDecimal monthlyRevenueTarget,
+            @NotNull @Min(1) @Max(500) Integer maxActiveCustomers,
+            Boolean canManageCustomers,
+            Boolean canCreateQuotations,
+            Boolean canCreateContracts,
+            Boolean canSendHandovers,
+            Boolean canAssignTasks) {}
+
+    public record SalesTaskCommand(
+            @NotBlank @Size(max = 200) String title,
+            @Size(max = 5000) String description,
+            @NotBlank @Size(max = 30) String taskType,
+            @NotBlank @Size(max = 20) String priority,
+            @NotNull Long assigneeId,
+            Long teamId,
+            Long customerId,
+            Long opportunityId,
+            @NotNull LocalDate dueDate) {}
+
+    public record SalesTaskTransitionCommand(
+            @NotBlank String action,
+            @Size(max = 2000) String note,
+            @NotNull Long version) {}
+
+    public record SalesStaffingRequestCommand(
+            @NotBlank @Size(max = 200) String title,
+            Long teamId,
+            @NotBlank @Size(max = 40) String salesTitleNeeded,
+            @NotNull @Min(1) @Max(50) Integer quantity,
+            @NotBlank @Size(max = 20) String urgency,
+            @NotBlank @Size(max = 3000) String reason) {}
+
+    public record SalesStaffingDecisionCommand(
+            @NotBlank String action,
+            @Size(max = 1000) String note,
+            String budget,
+            String capBac,
+            String hinhThucLamViec,
+            Boolean submitNow) {}
+
+    public record SalesHrRequisitionCommand(
+            @NotBlank @Size(max = 200) String title,
+            @NotBlank @Size(max = 40) String targetRole,
+            @NotNull @Min(1) @Max(50) Integer soLuong,
+            @NotBlank @Size(max = 2000) String reason,
+            @NotBlank @Size(max = 4000) String requirements,
+            @NotBlank @Size(max = 4000) String description,
+            @Size(max = 100) String budget,
+            @NotBlank @Size(max = 80) String capBac,
+            @Size(max = 80) String hinhThucLamViec,
+            Boolean submitNow) {}
+
+    public record SalesRebalanceCommand(
+            Long teamId,
+            Boolean dryRun,
+            @Min(1) @Max(200) Integer maxTransfers) {}
 }

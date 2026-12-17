@@ -65,6 +65,7 @@ public class AiCriteriaSuggestionService {
                 request.title(), value(request.level()), value(request.workMode()),
                 value(request.description()), value(request.requirements()));
 
+        List<DraftCriterion> drafts;
         try {
             String response = geminiClientService.callGemini(
                     prompt,
@@ -77,7 +78,7 @@ public class AiCriteriaSuggestionService {
                 throw AppException.badRequest("AI phải đề xuất từ 3 đến 8 tiêu chí hợp lệ");
             }
 
-            List<DraftCriterion> drafts = new ArrayList<>();
+            List<DraftCriterion> parsed = new ArrayList<>();
             for (JsonNode item : criteriaNode) {
                 String name = item.path("name").asText("").trim();
                 String type = item.path("type").asText("").trim().toUpperCase(Locale.ROOT);
@@ -87,7 +88,6 @@ public class AiCriteriaSuggestionService {
                         || (!"MUST".equals(type) && !"NICE".equals(type))) {
                     throw AppException.badRequest("AI trả về tiêu chí chưa đầy đủ hoặc không hợp lệ");
                 }
-                rejectSensitiveCriterion(name + " " + evidenceExpected);
                 List<String> synonyms = new ArrayList<>();
                 if (item.path("synonyms").isArray()) {
                     item.path("synonyms").forEach(value -> {
@@ -95,15 +95,19 @@ public class AiCriteriaSuggestionService {
                         if (!synonym.isBlank() && synonyms.size() < 10) synonyms.add(synonym);
                     });
                 }
-                drafts.add(new DraftCriterion(name, type, weight, synonyms, evidenceExpected));
+                parsed.add(new DraftCriterion(name, type, weight, synonyms, evidenceExpected));
             }
-
-            return normalizeWeights(drafts);
+            drafts = parsed;
         } catch (Exception ex) {
             log.warn("[AI Criteria] Gemini tạm gián đoạn hoặc trả về dữ liệu chưa chuẩn ({}), dùng bộ quy tắc dự phòng từ JD/Yêu cầu.",
                     ex.getMessage());
             return buildRuleBasedFallback(request);
         }
+
+        for (DraftCriterion draft : drafts) {
+            rejectSensitiveCriterion(draft.name() + " " + draft.evidenceExpected());
+        }
+        return normalizeWeights(drafts);
     }
 
     private List<ScreeningCriterionRequest> normalizeWeights(List<DraftCriterion> drafts) {

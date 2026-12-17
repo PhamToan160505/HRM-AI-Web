@@ -352,7 +352,15 @@ export function SalesSprintAndCrTab({ contracts = [], deliveryOverview = {}, onC
   const handleSalesCrDecision = async (e) => {
     e.preventDefault();
     if (!crDecisionModal) return;
-    if (crDecisionModal.decision === 'CLIENT_APPROVED') {
+    const parsedFee = parseVndInput(crFee);
+    if (crDecisionModal.decision === 'PRICING_QUOTED') {
+      if (parsedFee == null) {
+        const msg = 'Vui lòng nhập giá trị phụ lục phát sinh (nhập 0 nếu hỗ trợ miễn phí).';
+        setCrDecisionError(msg);
+        toast?.show('Thông tin chưa hợp lệ', msg, 'error');
+        return;
+      }
+    } else if (crDecisionModal.decision === 'CLIENT_APPROVED') {
       const evErr = validateClientEvidenceText(crEvidence, 'Căn cứ khách hàng chấp thuận phụ lục');
       if (evErr) {
         setCrDecisionError(evErr);
@@ -370,7 +378,6 @@ export function SalesSprintAndCrTab({ contracts = [], deliveryOverview = {}, onC
     setCrDecisionError('');
     try {
       setBusy(true);
-      const parsedFee = parseVndInput(crFee);
       await api.put(`/api/tech-sales/change-requests/${crDecisionModal.cr.id}/sales-decision`, {
         decision: crDecisionModal.decision,
         estimatedExtraFeeVnd: parsedFee,
@@ -1039,20 +1046,40 @@ export function SalesSprintAndCrTab({ contracts = [], deliveryOverview = {}, onC
               <form noValidate onSubmit={handleSalesCrDecision} className="p-5 space-y-3 text-sm">
                 {crDecisionModal.decision !== 'CLIENT_REJECTED' && (
                   <div className="space-y-1">
-                    <label className="block font-semibold text-slate-700">Giá trị phụ lục phát sinh (VNĐ)</label>
+                    <label className="block font-semibold text-slate-700">
+                      Giá trị phụ lục phát sinh (VNĐ){' '}
+                      {crDecisionModal.decision === 'PRICING_QUOTED' && <span className="text-rose-500">*</span>}
+                    </label>
                     <div className="relative">
                       <input
                         type="text"
                         inputMode="numeric"
                         value={crFee}
-                        onChange={(e) => setCrFee(formatVndInput(e.target.value))}
-                        placeholder="VD: 80.000.000"
-                        className={`${inputClass} pr-14 font-semibold tabular-nums`}
+                        onChange={(e) => {
+                          const formatted = formatVndInput(e.target.value);
+                          setCrFee(formatted);
+                          if (crDecisionModal.decision === 'PRICING_QUOTED' && crDecisionError && parseVndInput(formatted) != null) {
+                            setCrDecisionError('');
+                          }
+                        }}
+                        placeholder="VD: 80.000.000 (hoặc 0 nếu miễn phí)"
+                        aria-invalid={Boolean(crDecisionModal.decision === 'PRICING_QUOTED' && crDecisionError)}
+                        className={`${inputClass} pr-14 font-semibold tabular-nums ${
+                          crDecisionModal.decision === 'PRICING_QUOTED' && crDecisionError
+                            ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500'
+                            : ''
+                        }`}
                       />
                       <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
                         VNĐ
                       </span>
                     </div>
+                    {crDecisionModal.decision === 'PRICING_QUOTED' && crDecisionError && (
+                      <p role="alert" className="text-xs font-medium text-rose-600 flex items-start gap-1 leading-snug">
+                        <AlertCircle size={13} className="shrink-0 mt-0.5 text-rose-500" />
+                        <span>{crDecisionError}</span>
+                      </p>
+                    )}
                     {parseVndInput(crFee) != null && (
                       <p className="text-[11px] text-slate-500 tabular-nums">
                         Giá trị ghi nhận: <strong className="text-blue-800">{money(parseVndInput(crFee))}</strong>

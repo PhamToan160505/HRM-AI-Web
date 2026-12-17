@@ -265,7 +265,16 @@ public class JobRequisitionService {
             RequisitionRequest request,
             String requestId,
             String idempotencyKey) {
-        return createRequisitionWithTechContext(requesterId, request, null, null, null, requestId, idempotencyKey);
+        return createRequisitionInternal(requesterId, request, null, null, null, requestId, idempotencyKey, true);
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public JobRequisition createDraftRequisition(
+            Long requesterId,
+            RequisitionRequest request,
+            String requestId,
+            String idempotencyKey) {
+        return createRequisitionInternal(requesterId, request, null, null, null, requestId, idempotencyKey, false);
     }
 
     @org.springframework.transaction.annotation.Transactional
@@ -277,6 +286,19 @@ public class JobRequisitionService {
             String urgencyLevel,
             String requestId,
             String idempotencyKey) {
+        return createRequisitionInternal(
+                requesterId, request, techProjectId, requiredTechSkillsJson, urgencyLevel, requestId, idempotencyKey, true);
+    }
+
+    private JobRequisition createRequisitionInternal(
+            Long requesterId,
+            RequisitionRequest request,
+            Long techProjectId,
+            String requiredTechSkillsJson,
+            String urgencyLevel,
+            String requestId,
+            String idempotencyKey,
+            boolean autoSubmit) {
         User requester = userRepository.findById(requesterId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy người yêu cầu"));
 
@@ -312,6 +334,12 @@ public class JobRequisitionService {
                 JobRequisitionStatus.DRAFT.name(),
                 requestId,
                 idempotencyKey == null ? null : idempotencyKey + ":create");
+        if (!autoSubmit) {
+            jobRequisitionRepository.flush();
+            broadcastRequisitionSync("CREATED", saved.getId());
+            enrichRequisition(saved, requester);
+            return saved;
+        }
         JobRequisition pending = recruitmentTransitionService.transitionRequisition(
                 saved,
                 RecruitmentAction.SUBMIT_REQUISITION,

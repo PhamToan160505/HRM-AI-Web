@@ -21,6 +21,7 @@ public class SalesController {
     private final SalesPricingService pricing;
     private final SalesTechnicalService technical;
     private final SalesContractService contracts;
+    private final SalesOrganizationService organization;
     private final NotificationService notificationService;
 
     private void broadcastSalesSync(String entity, Object entityId, String action, Long actorId, boolean notifyTech) {
@@ -66,6 +67,20 @@ public class SalesController {
     @GetMapping("/customers")
     public ApiResponse<?> customers(@AuthenticationPrincipal CustomUserDetails user,@RequestParam(defaultValue="") String search) {
         return ApiResponse.ok(workspace.customers(user.getUserId(),search));
+    }
+    @GetMapping("/customers/auto-assign-preview")
+    public ApiResponse<?> autoAssignPreview(@AuthenticationPrincipal CustomUserDetails user,
+                                            @RequestParam(required = false) Long teamId) {
+        return ApiResponse.ok(workspace.autoAssignPreview(user.getUserId(), teamId));
+    }
+    @PostMapping("/customers/rebalance")
+    public ApiResponse<?> rebalanceCustomers(@AuthenticationPrincipal CustomUserDetails user,
+                                             @Valid @RequestBody(required = false) SalesRebalanceCommand command) {
+        var result = workspace.rebalanceCustomers(user.getUserId(), command);
+        if (command != null && Boolean.FALSE.equals(command.dryRun())) {
+            broadcastSalesSync("CUSTOMER", null, "REBALANCED", user.getUserId(), false);
+        }
+        return ApiResponse.ok(result, String.valueOf(result.getOrDefault("message", "Đã xử lý cân bằng tải")));
     }
     @GetMapping("/customers/{id}")
     public ApiResponse<?> customer(@AuthenticationPrincipal CustomUserDetails user,@PathVariable long id) {
@@ -208,5 +223,77 @@ public class SalesController {
         commercial.respondHandover(user.getUserId(),id,command);
         broadcastSalesSync("HANDOVER", id, command.action(), user.getUserId(), true);
         return ApiResponse.ok(null,"Đã cập nhật bàn giao");
+    }
+
+    // ─── Tổ chức đội nhóm, chức danh & phân quyền chuyên môn ──────────────────
+    @GetMapping("/organization")
+    public ApiResponse<?> organization(@AuthenticationPrincipal CustomUserDetails user) {
+        return ApiResponse.ok(organization.organization(user.getUserId()));
+    }
+    @PostMapping("/teams")
+    public ApiResponse<?> createTeam(@AuthenticationPrincipal CustomUserDetails user, @Valid @RequestBody SalesTeamCommand command) {
+        var id = organization.saveTeam(user.getUserId(), null, command);
+        broadcastSalesSync("TEAM", id, "CREATED", user.getUserId(), false);
+        return ApiResponse.ok(id, "Đã tạo nhóm Kinh doanh");
+    }
+    @PutMapping("/teams/{id}")
+    public ApiResponse<?> updateTeam(@AuthenticationPrincipal CustomUserDetails user, @PathVariable long id, @Valid @RequestBody SalesTeamCommand command) {
+        organization.saveTeam(user.getUserId(), id, command);
+        broadcastSalesSync("TEAM", id, "UPDATED", user.getUserId(), false);
+        return ApiResponse.ok(id, "Đã cập nhật nhóm Kinh doanh");
+    }
+    @PutMapping("/members/{userId}/profile")
+    public ApiResponse<?> updateMemberProfile(@AuthenticationPrincipal CustomUserDetails user, @PathVariable long userId, @Valid @RequestBody SalesMemberProfileCommand command) {
+        organization.updateMemberProfile(user.getUserId(), userId, command);
+        broadcastSalesSync("MEMBER_PROFILE", userId, "UPDATED", user.getUserId(), false);
+        return ApiResponse.ok(null, "Đã cập nhật chức danh và phân quyền Kinh doanh");
+    }
+
+    // ─── Giao việc nội bộ Phòng Kinh doanh ────────────────────────────────────
+    @GetMapping("/tasks")
+    public ApiResponse<?> tasks(@AuthenticationPrincipal CustomUserDetails user) {
+        return ApiResponse.ok(organization.tasks(user.getUserId()));
+    }
+    @PostMapping("/tasks")
+    public ApiResponse<?> createTask(@AuthenticationPrincipal CustomUserDetails user, @Valid @RequestBody SalesTaskCommand command) {
+        var id = organization.createTask(user.getUserId(), command);
+        broadcastSalesSync("TASK", id, "CREATED", user.getUserId(), false);
+        return ApiResponse.ok(id, "Đã giao công việc Kinh doanh");
+    }
+    @PostMapping("/tasks/{id}/transition")
+    public ApiResponse<?> transitionTask(@AuthenticationPrincipal CustomUserDetails user, @PathVariable long id, @Valid @RequestBody SalesTaskTransitionCommand command) {
+        organization.transitionTask(user.getUserId(), id, command);
+        broadcastSalesSync("TASK", id, command.action(), user.getUserId(), false);
+        return ApiResponse.ok(null, "Đã cập nhật trạng thái công việc");
+    }
+
+    // ─── Yêu cầu nhân sự nội bộ & Tuyển dụng HR ───────────────────────────────
+    @GetMapping("/hr-overview")
+    public ApiResponse<?> hrOverview(@AuthenticationPrincipal CustomUserDetails user) {
+        return ApiResponse.ok(organization.hrOverview(user.getUserId()));
+    }
+    @PostMapping("/staffing-requests")
+    public ApiResponse<?> createStaffingRequest(@AuthenticationPrincipal CustomUserDetails user, @Valid @RequestBody SalesStaffingRequestCommand command) {
+        var id = organization.createStaffingRequest(user.getUserId(), command);
+        broadcastSalesSync("STAFFING_REQUEST", id, "CREATED", user.getUserId(), false);
+        return ApiResponse.ok(id, "Đã gửi đề xuất bổ sung nhân sự");
+    }
+    @PostMapping("/staffing-requests/{id}/decision")
+    public ApiResponse<?> decideStaffingRequest(@AuthenticationPrincipal CustomUserDetails user, @PathVariable long id, @Valid @RequestBody SalesStaffingDecisionCommand command) {
+        var result = organization.decideStaffingRequest(user.getUserId(), id, command);
+        broadcastSalesSync("STAFFING_REQUEST", id, command.action(), user.getUserId(), false);
+        return ApiResponse.ok(result, "Đã xử lý đề xuất nhân sự");
+    }
+    @PostMapping("/hr-requisitions")
+    public ApiResponse<?> createHrRequisition(@AuthenticationPrincipal CustomUserDetails user, @Valid @RequestBody SalesHrRequisitionCommand command) {
+        var created = organization.createHrRequisition(user.getUserId(), command);
+        broadcastSalesSync("HR_REQUISITION", created.getId(), "CREATED", user.getUserId(), false);
+        return ApiResponse.ok(created, "Đã tạo yêu cầu tuyển dụng gửi Phòng Nhân sự");
+    }
+    @PostMapping("/hr-requisitions/{id}/submit")
+    public ApiResponse<?> submitHrRequisition(@AuthenticationPrincipal CustomUserDetails user, @PathVariable long id) {
+        var submitted = organization.submitHrRequisition(user.getUserId(), id);
+        broadcastSalesSync("HR_REQUISITION", id, "SUBMITTED", user.getUserId(), false);
+        return ApiResponse.ok(submitted, "Đã gửi duyệt yêu cầu tuyển dụng (luồng 3 cấp)");
     }
 }
