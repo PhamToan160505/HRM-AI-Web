@@ -263,6 +263,7 @@ export default function TechProjectDetailPage() {
         deliverableUrl: ms.deliverableUrl,
       });
       toast?.show('Thành công', `Đã nghiệm thu hoàn tất 100% mốc "${ms.title}"`, 'success');
+      setSprintRefreshKey((k) => k + 1);
       await fetchProjectData(true);
     } catch (err) {
       toast?.show('Lỗi', err.response?.data?.message || 'Không thể nghiệm thu mốc tiến độ', 'error');
@@ -391,7 +392,11 @@ export default function TechProjectDetailPage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => fetchProjectData(true)}
+              onClick={() => {
+                setSprintRefreshKey((k) => k + 1);
+                setHiringRefreshKey((k) => k + 1);
+                fetchProjectData(true);
+              }}
               disabled={refreshing}
               className="p-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 shadow-2xs transition cursor-pointer disabled:opacity-50"
               title="Làm mới dữ liệu"

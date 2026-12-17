@@ -3,8 +3,13 @@ export const labels = {
   NEGOTIATION: 'Đàm phán', WON: 'Chốt thành công', LOST: 'Chốt thất bại',
   DRAFT: 'Bản nháp', PENDING_TECHNICAL: 'Chờ Phòng Công nghệ thẩm định', PENDING_APPROVAL: 'Chờ duyệt', RETURNED: 'Cần bổ sung',
   APPROVED: 'Đã duyệt', SENT: 'Đã gửi khách hàng', ACCEPTED: 'Đã chấp thuận',
-  PENDING_REVIEW: 'Chờ rà soát hợp đồng', READY_TO_SIGN: 'Sẵn sàng ký', SIGNED_PENDING_CONFIRMATION: 'Chờ đối chiếu bản ký', SIGNED_RETURNED: 'Cần bổ sung bản ký', CONFIRMED: 'Đã xác nhận bản ký', CANCELLED: 'Đã hủy nháp', SUPERSEDED: 'Đã được thay thế',
-  DECLINED: 'Đã từ chối', PENDING: 'Chờ tiếp nhận',
+  PENDING_REVIEW: 'Chờ rà soát hợp đồng', READY_TO_SIGN: 'Sẵn sàng ký', SIGNED_PENDING_CONFIRMATION: 'Chờ đối chiếu bản ký', SIGNED_RETURNED: 'Cần bổ sung bản ký', CONFIRMED: 'Đã xác nhận bản ký', CANCELLED: 'Đã hủy', SUPERSEDED: 'Đã được thay thế',
+  DECLINED: 'Đã từ chối', PENDING: 'Chờ xử lý',
+  TODO: 'Chờ làm', IN_PROGRESS: 'Đang thực hiện', IN_REVIEW: 'Chờ duyệt', DONE: 'Hoàn thành',
+  REJECTED: 'Từ chối', CONVERTED_TO_REQUISITION: 'Đã chuyển tuyển dụng HR',
+  REVISION_REQUIRED: 'Cần chỉnh sửa', CLOSED: 'Đã đóng', OPEN: 'Đang mở',
+  PROSPECTING: 'Tìm kiếm KH', FOLLOW_UP: 'Chăm sóc KH', CONTRACT: 'Hợp đồng', HANDOVER: 'Bàn giao', OTHER: 'Khác',
+  LOW: 'Thấp', MEDIUM: 'Trung bình', NORMAL: 'Bình thường', HIGH: 'Cao', URGENT: 'Khẩn cấp', CRITICAL: 'Rất khẩn cấp',
 };
 
 export const money = value => new Intl.NumberFormat('vi-VN', {

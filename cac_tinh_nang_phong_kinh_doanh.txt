@@ -1,0 +1,177 @@
+================================================================================
+NHẬT KÝ CÔNG VIỆC VÀ TÍNH NĂNG PHÒNG KINH DOANH (HRM AI)
+================================================================================
+Tác giả / Nhánh thực hiện: Manh
+Ngày cập nhật: 2026-12-17
+Phạm vi: Toàn bộ phân hệ Phòng Kinh doanh (Backend + Frontend + DB Migration + Kiểm thử E2E)
+và các điểm tích hợp liên phòng ban (Công nghệ, Tài chính - Kế toán, Tuyển dụng HR, CEO).
+
+================================================================================
+I. DANH SÁCH TÍNH NĂNG & NGHIỆP VỤ PHÒNG KINH DOANH ĐÃ HOÀN THÀNH
+================================================================================
+
+1. Không gian làm việc Phòng Kinh doanh & Phân quyền đa vai trò (Sales Workspace & RBAC)
+- Mô tả:
+  + Xây dựng trang điều hành tập trung với 13 tab nghiệp vụ theo vai trò:
+    Tổng quan, Đội ngũ & Phân quyền, Giao việc, Nhân sự KD, Khách hàng, Cơ hội,
+    Hoạt động, Báo giá, Hợp đồng, Bàn giao, Nghiệm thu & CR, Sản phẩm, Chính sách giá.
+  + Định tuyến riêng cho từng vai trò: /employee/sales, /manager/sales,
+    /director/sales, /ceo/sales và /sales (tự động điều hướng & chặn truy cập trái phép
+    từ phòng ban không liên quan như Admin, HR).
+  + Phân quyền chi tiết giữa nhân viên phụ trách (chỉ xử lý dữ liệu mình sở hữu hoặc được giao),
+    Trưởng phòng / Giám đốc Kinh doanh (quản trị toàn phòng) và CEO (giám sát & cấu hình chính sách).
+- Thành phần liên quan:
+  + Backend: SalesAccess, SalesController, SalesWorkspaceService, V30__sales_workspace.sql
+  + Frontend: SalesRoute.jsx, SalesPage.jsx, SalesComponents.jsx, salesUtils.js, App.jsx, AppLayout.jsx
+--------------------------------------------------
+
+2. Quản lý Tổ chức Đội ngũ, Chức danh chuyên môn & Hạn mức tải khách hàng
+- Mô tả:
+  + Quản lý các Nhóm Kinh doanh (Sales Teams): tạo/sửa nhóm, gắn Trưởng nhóm (Team Lead),
+    kích hoạt/ngưng hoạt động.
+  + Quản lý Hồ sơ chức danh chuyên môn từng nhân sự Kinh doanh với 6 chức danh chuẩn:
+    SDR (Phát triển khách hàng), ACCOUNT_EXECUTIVE (Chuyên viên KD), ACCOUNT_MANAGER (Chăm sóc KH),
+    SALES_TEAM_LEAD (Trưởng nhóm), SALES_MANAGER (Trưởng phòng), SALES_DIRECTOR (Giám đốc KD).
+  + Tự động áp đặt bộ quyền tác nghiệp theo chức danh (lập báo giá, lập hợp đồng, gửi bàn giao,
+    giao việc) và chặn cứng ở cả API Backend lẫn UI Frontend (VD: SDR bị chặn lập báo giá HTTP 403).
+  + Thiết lập hạn mức số khách hàng đang chăm sóc tối đa (maxActiveCustomers), tự động tính tải
+    hiện tại và hiển thị cảnh báo "Quá tải" khi vượt hạn mức.
+- Thành phần liên quan:
+  + Backend: SalesOrganizationService, SalesAccess, SalesController, V43__sales_organization_tasks_staffing.sql
+  + Frontend: SalesOrgAndHrPanels.jsx, SalesPage.jsx
+--------------------------------------------------
+
+3. Quản lý Khách hàng, Người liên hệ, Phân khách hàng tự động & Cân bằng tải
+- Mô tả:
+  + Quản lý danh sách Khách hàng (doanh nghiệp, mã số thuế, ngành nghề, quy mô, trạng thái) và
+    nhiều Người liên hệ cho từng khách hàng; kiểm tra chống trùng khách hàng (HTTP 409).
+  + Phân bổ khách hàng tự động (Auto-Assign): khi bật chế độ tự động khi tạo khách mới, hệ thống
+    xem trước (preview) và tự động gán cho nhân viên Kinh doanh đủ điều kiện có tỷ lệ tải thấp nhất,
+    đồng thời ghi nhận nhật ký sự kiện CUSTOMER · AUTO_ASSIGNED.
+  + Cân bằng tải tự động (Auto Rebalance): hỗ trợ chạy thử (dry-run) liệt kê danh sách khách cần
+    điều chuyển từ nhân viên quá tải sang nhân viên còn chỗ trống, và thực thi chuyển giao hàng loạt
+    an toàn kèm thông báo cho các bên liên quan.
+- Thành phần liên quan:
+  + Backend: SalesWorkspaceService, SalesController, SalesCommands, SalesAutoAssignTest
+  + Frontend: SalesForms.jsx, SalesPage.jsx
+--------------------------------------------------
+
+4. Giao việc nội bộ Phòng Kinh doanh & Luồng nghiệm thu công việc
+- Mô tả:
+  + Cho phép Quản lý / Trưởng nhóm giao việc gắn khách hàng hoặc cơ hội; nhân viên có thể tự tạo
+    việc cá nhân (giới hạn chỉ gán cho bản thân).
+  + Vòng đời công việc đầy đủ: TODO -> IN_PROGRESS -> IN_REVIEW -> REWORK (yêu cầu làm lại bắt buộc
+    ghi chú) -> DONE, kèm quy tắc chống tự duyệt công việc do chính mình thực hiện.
+- Thành phần liên quan:
+  + Backend: SalesOrganizationService, SalesController, V43__sales_organization_tasks_staffing.sql
+  + Frontend: SalesOrgAndHrPanels.jsx
+--------------------------------------------------
+
+5. Quản lý Cơ hội bán hàng (Pipeline / Bảng) & Nhật ký Hoạt động chăm sóc
+- Mô tả:
+  + Quản lý Cơ hội bán hàng theo 2 chế độ xem: Pipeline 6 cột trực quan và Bảng tổng hợp.
+  + Vòng đời giai đoạn: NEW -> QUALIFIED -> PROPOSAL -> NEGOTIATION -> WON / LOST (bắt buộc nhập
+    lý do khi đóng thất bại).
+  + Ghi nhận, nhắc lịch và hoàn tất các hoạt động chăm sóc khách hàng (cuộc gọi, họp, email, demo).
+- Thành phần liên quan:
+  + Backend: SalesWorkspaceService, SalesReminderService
+  + Frontend: SalesPage.jsx, SalesForms.jsx
+--------------------------------------------------
+
+6. Danh mục Sản phẩm/Dịch vụ, Chính sách giá & Báo giá đa cấp thẩm quyền (Xuất PDF)
+- Mô tả:
+  + Quản lý Danh mục Sản phẩm/Dịch vụ (giá niêm yết, giá sàn — chặn giá sàn > giá niêm yết HTTP 400).
+  + Chính sách giá có phiên bản do CEO cấu hình (ngưỡng duyệt theo giá trị đơn hàng & mức chiết khấu
+    tối đa của từng cấp Trưởng phòng / Giám đốc / CEO).
+  + Lập Báo giá nhiều hạng mục (hỗ trợ gói chuẩn và hạng mục tùy chỉnh customScope), kiểm tra chặt
+    ngày hiệu lực, chiết khấu và lý do ngoại lệ; tự động xác định tuyến duyệt (Công nghệ -> Quản lý ->
+    Giám đốc -> CEO), gửi khách hàng, ghi nhận chấp thuận và xuất file PDF báo giá tiếng Việt chuẩn
+    (font Roboto).
+- Thành phần liên quan:
+  + Backend: SalesCommercialService, SalesPricingService, SalesQuotationPdf, V32__sales_pricing_authority.sql,
+    SalesPricingTest, SalesRulesTest
+  + Frontend: SalesPricingPanels.jsx, SalesForms.jsx, SalesPage.jsx
+--------------------------------------------------
+
+7. Quy trình Hợp đồng thương mại & Phê duyệt ký kết
+- Mô tả:
+  + Khởi tạo Hợp đồng trực tiếp từ Báo giá đã được khách hàng chấp thuận (chặn ngày kết thúc hợp lệ).
+  + Luồng kiểm soát 5 bước chặt chẽ: DRAFT -> PENDING_REVIEW (Gửi rà soát) -> READY_TO_SIGN
+    (Quản lý thông qua để ký) -> SIGNED_PENDING_CONFIRMATION (Nộp bản đã ký: bắt buộc link HTTPS và
+    ngày ký không ở tương lai) -> CONFIRMED (Quản lý đối chiếu đủ 3 mục kiểm tra và xác nhận).
+- Thành phần liên quan:
+  + Backend: SalesContractService, V33__sales_contract_review_workflow.sql, SalesContractMigrationTest
+  + Frontend: SalesContracts.jsx
+--------------------------------------------------
+
+8. Bàn giao Liên phòng ban (Tài chính - Kế toán & Công nghệ), Nghiệm thu Sprint & Change Request
+- Mô tả:
+  + Gửi hồ sơ bàn giao từ Hợp đồng đã xác nhận sang Phòng Tài chính - Kế toán và Phòng Công nghệ,
+    hỗ trợ đính kèm và tải xuống tài liệu SOW/phạm vi công việc.
+  + Hỗ trợ đầy đủ luồng 2 chiều: Phòng nhận Yêu cầu bổ sung (RETURNED, bắt buộc ghi chú) ->
+    Kinh doanh Gửi lại (PENDING) -> Phòng nhận Tiếp nhận (ACCEPTED).
+  + Liên kết Phòng Công nghệ:
+    * Thẩm định kỹ thuật trước bán hàng (Pre-sales Technical Review) tuân thủ bảo mật B-10
+      (che giá trị thương mại với bộ phận kỹ thuật) kèm đối chiếu năng lực đội ngũ kỹ sư.
+    * Khởi tạo Dự án Agile Scrum từ bàn giao, theo dõi Nghiệm thu Sprint từ Công nghệ ->
+      Kinh doanh gửi khách -> Khách hàng chấp thuận (CLIENT_ACCEPTED).
+    * Vòng đời Yêu cầu thay đổi phạm vi (Change Request - CR): Kinh doanh mở CR kèm tài liệu ->
+      Công nghệ thẩm định ngày công -> Kinh doanh báo giá phụ lục -> Khách đồng ý ->
+      Công nghệ tạo Sprint CR nối tiếp và tự động cập nhật doanh thu dự án sang Finance Tech Hub.
+- Thành phần liên quan:
+  + Backend: SalesContractService, TechSalesIntegrationService, CrossDeptHandoffService
+  + Frontend: SalesDeliveryAndCrPanels.jsx, SalesContracts.jsx, TechProjectDetailPage.jsx
+--------------------------------------------------
+
+9. Đề xuất Nhân sự nội bộ Phòng Kinh doanh & Yêu cầu Tuyển dụng HR 3 cấp
+- Mô tả:
+  + Nhân viên Kinh doanh gửi Đề xuất bổ sung nhân sự nội bộ (SR-KD-...) theo chức danh và nhóm.
+  + Quản lý Kinh doanh xét duyệt: Duyệt điều phối nội bộ, Từ chối (bắt buộc lý do), hoặc
+    Chuyển thành Yêu cầu Tuyển dụng HR chính thức.
+  + Tạo trực tiếp Yêu cầu Tuyển dụng HR từ tab Nhân sự KD (hỗ trợ cả Lưu nháp DRAFT rồi bấm
+    "Gửi duyệt 3 cấp" lẫn gửi duyệt ngay), liên thông trọn vẹn luồng duyệt 3 cấp:
+    B1 Giám đốc Kinh doanh -> B2 Kế toán trưởng -> B3 CEO -> Phòng Nhân sự (HR) mở chiến dịch.
+- Thành phần liên quan:
+  + Backend: SalesOrganizationService, JobRequisitionService, SalesOrganizationServiceTest,
+    V43__sales_organization_tasks_staffing.sql
+  + Frontend: SalesOrgAndHrPanels.jsx
+
+================================================================================
+II. CÁC LỖI ĐÃ PHÁT HIỆN & VÁ TRONG ĐỢT KIỂM THỬ TRÌNH DUYỆT (BROWSER E2E QA)
+================================================================================
+
+1. Lỗi năng lực Pre-sales trả về 0 kỹ sư / 0 FTE:
+   - Nguyên nhân: findTechDepartmentId() chọn nhầm phòng "Kỹ thuật" cũ không có nhân sự thay vì
+     phòng "Công nghệ" (4 kỹ sư hoạt động) và không ưu tiên phòng ban của actor.
+   - Đã sửa: CrossDeptHandoffService.java, TechSalesIntegrationService.java.
+   - Kết quả test lại: PASS (hiển thị đúng 4 kỹ sư, 33 ngày công/tháng).
+
+2. Lỗi Bảng Sprint không tự làm mới sau khi nghiệm thu nhanh mốc 100% hoặc bấm Làm mới dữ liệu:
+   - Nguyên nhân: handleQuickCompleteMilestone và nút Làm mới dữ liệu chưa tăng sprintRefreshKey.
+   - Đã sửa: TechProjectDetailPage.jsx.
+   - Kết quả test lại: PASS (tự động cập nhật tiến độ 100% và bật nút Bàn giao Sprint không cần F5).
+
+3. Lỗi HTTP 409 khi Chuyển đề xuất nhân sự sang Tuyển dụng HR với tùy chọn "Gửi duyệt ngay":
+   - Nguyên nhân: JobRequisitionService.createRequisition đã tự mở luồng duyệt nhưng
+     SalesOrganizationService gọi thêm submitRequisition lần 2.
+   - Đã sửa: JobRequisitionService.java, SalesOrganizationService.java, SalesOrganizationServiceTest.java.
+   - Kết quả test lại: PASS (HTTP 200, tạo phiếu HR ở trạng thái Chờ duyệt).
+
+4. Lỗi bỏ tích "Gửi duyệt ngay" (submitNow=false) vẫn tạo phiếu ở trạng thái PENDING_APPROVAL thay vì DRAFT:
+   - Nguyên nhân: Thiếu hàm createDraftRequisition trong JobRequisitionService.
+   - Đã sửa: JobRequisitionService.java, SalesOrganizationService.java.
+   - Kết quả test lại: PASS (lưu đúng Bản nháp DRAFT và chuyển PENDING_APPROVAL khi bấm Gửi duyệt 3 cấp).
+
+5. Lỗi thiếu kiểm tra bắt buộc ô Giá trị phụ lục khi bấm "Báo giá phụ lục" cho Change Request:
+   - Đã sửa: SalesDeliveryAndCrPanels.jsx (bắt buộc nhập số tiền, cho phép nhập 0 nếu hỗ trợ miễn phí).
+   - Kết quả test lại: PASS.
+
+================================================================================
+III. KẾT QUẢ KIỂM CHỨNG TỰ ĐỘNG & NGHIỆM THU
+================================================================================
+- Browser E2E QA (Phase 1 -> Phase 5): PASS 100% toàn bộ quy trình từ nhận khách hàng mới ->
+  phân bổ tự động -> cơ hội -> báo giá -> thẩm định công nghệ -> hợp đồng -> bàn giao Kế toán
+  & Công nghệ -> dự án & nghiệm thu Sprint/CR -> tuyển dụng 3 cấp -> đối chiếu Finance Tech Hub.
+- Backend Unit Tests: SalesOrganizationServiceTest (7/7 PASS), SalesAutoAssignTest (PASS),
+  SalesPricingTest / SalesRulesTest / SalesContractMigrationTest (PASS).
+- Frontend Checks: salesUtils.test.js (2/2 PASS), npm run lint (0 errors), npm run build (PASS).

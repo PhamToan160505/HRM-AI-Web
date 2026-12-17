@@ -21,8 +21,13 @@ export function Select({ options, ...props }) {
 }
 
 export function Status({ value }) {
-  const tone = ['WON', 'ACCEPTED', 'APPROVED', 'CONFIRMED'].includes(value) ? 'bg-emerald-50 text-emerald-800'
-    : ['LOST', 'DECLINED', 'RETURNED'].includes(value) ? 'bg-rose-50 text-rose-800' : 'bg-blue-50 text-blue-800';
+  const tone = ['WON', 'ACCEPTED', 'APPROVED', 'CONFIRMED', 'DONE', 'CONVERTED_TO_REQUISITION'].includes(value)
+    ? 'bg-emerald-50 text-emerald-800'
+    : ['LOST', 'DECLINED', 'RETURNED', 'REJECTED', 'CANCELLED', 'URGENT', 'CRITICAL'].includes(value)
+      ? 'bg-rose-50 text-rose-800'
+      : ['IN_REVIEW', 'PENDING_APPROVAL', 'PENDING', 'HIGH', 'REVISION_REQUIRED'].includes(value)
+        ? 'bg-amber-50 text-amber-800'
+        : 'bg-blue-50 text-blue-800';
   return <span className={`inline-block whitespace-nowrap rounded-md px-2 py-1 text-xs font-semibold ${tone}`}>{labels[value] || value}</span>;
 }
 

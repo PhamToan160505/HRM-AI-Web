@@ -10,13 +10,14 @@ import { SalesFormFields } from './SalesForms';
 import { ContractDetail, getSignedDateBounds, validateSignedDate } from './SalesContracts';
 import { SalesPolicyPanel, QuoteRoutingDetail } from './SalesPricingPanels';
 import { SalesSprintAndCrTab } from './SalesDeliveryAndCrPanels';
+import { SalesOrganizationTab, SalesTasksTab, SalesHrTab } from './SalesOrgAndHrPanels';
 import PreSalesCapacityCard, { pickDefaultPreSalesEngineerIds } from '../tech/components/PreSalesCapacityCard';
 import ProvisionProjectFromHandoverModal from '../tech/components/ProvisionProjectFromHandoverModal';
 import TechSalesHubView from '../tech/components/TechSalesHubView';
 import { labels, money, dateText, approvalLabels } from './salesUtils';
 
 const emptyData = { customers: [], opportunities: [], activities: [], products: [], quotations: [], contracts: [], handovers: [] };
-const tabLabels = { overview: 'Tổng quan', customers: 'Khách hàng', opportunities: 'Cơ hội', activities: 'Chăm sóc', products: 'Sản phẩm & dịch vụ', quotations: 'Báo giá', contracts: 'Hợp đồng', handovers: 'Bàn giao', delivery: 'Nghiệm thu Sprint & CR', policy: 'Chính sách giá', technical: 'Thẩm định Công nghệ', technicalHistory: 'Lịch sử thẩm định' };
+const tabLabels = { overview: 'Tổng quan', customers: 'Khách hàng', opportunities: 'Cơ hội', activities: 'Chăm sóc', tasks: 'Giao việc', products: 'Sản phẩm & dịch vụ', quotations: 'Báo giá', contracts: 'Hợp đồng', handovers: 'Bàn giao', delivery: 'Nghiệm thu Sprint & CR', organization: 'Đội ngũ & Phân quyền', hr: 'Nhân sự & Tuyển dụng', policy: 'Chính sách giá', technical: 'Thẩm định Công nghệ', technicalHistory: 'Lịch sử thẩm định' };
 const formTitles = { customer: 'Khách hàng', contact: 'Người liên hệ', opportunity: 'Cơ hội bán hàng', activity: 'Lịch chăm sóc', product: 'Sản phẩm / dịch vụ', quotation: 'Lập phiên bản báo giá', contract: 'Nháp hợp đồng', handover: 'Bàn giao hợp đồng' };
 
 export default function SalesPage() {
@@ -25,6 +26,9 @@ export default function SalesPage() {
   const [params, setParams] = useSearchParams();
   const [context, setContext] = useState(null);
   const [data, setData] = useState(emptyData);
+  const [orgData, setOrgData] = useState({ summary: {}, teams: [], members: [], titleDefinitions: [] });
+  const [tasksData, setTasksData] = useState([]);
+  const [hrData, setHrData] = useState({ summary: {}, staffingRequests: [], requisitions: [] });
   const [deliveryOverview, setDeliveryOverview] = useState({});
   const [readyHandoversMap, setReadyHandoversMap] = useState({});
   const [provisionHandover, setProvisionHandover] = useState(null);
@@ -56,6 +60,11 @@ export default function SalesPage() {
   const [handoverDetail, setHandoverDetail] = useState(null);
   const [handoverDetailDocs, setHandoverDetailDocs] = useState([]);
   const [loadingHandoverDocs, setLoadingHandoverDocs] = useState(false);
+  const [autoAssignPreview, setAutoAssignPreview] = useState(null);
+  const [rebalanceModal, setRebalanceModal] = useState(false);
+  const [rebalanceTeamId, setRebalanceTeamId] = useState('');
+  const [rebalancePreview, setRebalancePreview] = useState(null);
+  const [rebalanceError, setRebalanceError] = useState('');
   const [pipeline, setPipeline] = useState(false);
   const [month, setMonth] = useState('');
   const [owner, setOwner] = useState('');
@@ -74,11 +83,17 @@ export default function SalesPage() {
       capabilities.sales ? api.get('/api/tech-sales/delivery-overview').catch(() => ({ data: { data: {} } })) : null,
       api.get('/api/tech-sales/handovers/ready-for-project').catch(() => ({ data: { data: [] } })),
       capabilities.technicalReviewer ? api.get('/api/tech-sales/technical-reviews/history').catch(() => ({ data: { data: [] } })) : null,
+      capabilities.sales ? api.get('/api/sales/organization').catch(() => ({ data: { data: { summary: {}, teams: [], members: [], titleDefinitions: [] } } })) : null,
+      capabilities.sales ? api.get('/api/sales/tasks').catch(() => ({ data: { data: [] } })) : null,
+      capabilities.sales ? api.get('/api/sales/hr-overview').catch(() => ({ data: { data: { summary: {}, staffingRequests: [], requisitions: [] } } })) : null,
     ]);
     loaded.policy = extra[0]?.data.data;
     loaded.delegates = extra[1]?.data.data || [];
     loaded.technicalReviews = extra[2]?.data.data || [];
     loaded.technicalReviewHistory = extra[5]?.data?.data || [];
+    setOrgData(extra[6]?.data?.data || { summary: {}, teams: [], members: [], titleDefinitions: [] });
+    setTasksData(extra[7]?.data?.data || []);
+    setHrData(extra[8]?.data?.data || { summary: {}, staffingRequests: [], requisitions: [] });
     setDeliveryOverview(extra[3]?.data?.data || {});
     const readyList = extra[4]?.data?.data || [];
     const byHandover = {};
@@ -254,11 +269,48 @@ export default function SalesPage() {
     setForm(values);
     setModal({ type, ...extra });
   };
-  const customerForm = row => open('customer', {
-    id: row?.id, name: row?.name || '', taxCode: row?.tax_code || '', email: row?.email || '', phone: row?.phone || '',
-    address: row?.address || '', source: row?.source || '', notes: row?.notes || '',
-    ownerId: row?.owner_id || context.owners.find(person => person.id === userId)?.id || '', active: row ? !!row.active : true, version: row?.version || 0,
-  });
+  const loadAutoAssignPreview = useCallback(async (teamId = '') => {
+    try {
+      const res = await api.get('/api/sales/customers/auto-assign-preview', {
+        params: teamId ? { teamId } : {},
+      });
+      setAutoAssignPreview(res.data?.data || null);
+    } catch {
+      setAutoAssignPreview(null);
+    }
+  }, []);
+
+  const loadRebalancePreview = useCallback(async (teamId = '') => {
+    setRebalanceError('');
+    try {
+      const res = await api.post('/api/sales/customers/rebalance', {
+        teamId: teamId ? Number(teamId) : null,
+        dryRun: true,
+      });
+      setRebalancePreview(res.data?.data || null);
+    } catch (failure) {
+      setRebalancePreview(null);
+      setRebalanceError(failure.response?.data?.message || 'Không tải được phương án cân bằng tải.');
+    }
+  }, []);
+
+  const openRebalanceModal = () => {
+    setRebalanceTeamId('');
+    setRebalancePreview(null);
+    setRebalanceError('');
+    setRebalanceModal(true);
+    loadRebalancePreview('');
+  };
+
+  const customerForm = row => {
+    setAutoAssignPreview(null);
+    open('customer', {
+      id: row?.id, name: row?.name || '', taxCode: row?.tax_code || '', email: row?.email || '', phone: row?.phone || '',
+      address: row?.address || '', source: row?.source || '', notes: row?.notes || '',
+      ownerId: row?.owner_id || context.owners.find(person => person.id === userId)?.id || '', active: row ? !!row.active : true, version: row?.version || 0,
+      autoAssign: false, assignTeamId: '',
+    });
+  };
   const opportunityForm = row => open('opportunity', {
     id: row?.id, customerId: row?.customer_id || '', title: row?.title || '', requirements: row?.requirements || '',
     expectedValue: row?.expected_value ?? '', expectedClose: row?.expected_close || '', version: row?.version || 0,
@@ -293,7 +345,7 @@ export default function SalesPage() {
     action, version: row.version, note: '', noteRequired, description,
   }, { title, endpoint: `/${resource}/${row.id}/transition` });
 
-  const run = async (operation, success, onSuccess) => {
+  const run = async (operation, success, onSuccess, onError) => {
     if (mutationLock.current) return;
     mutationLock.current = true;
     setBusy(true);
@@ -307,7 +359,9 @@ export default function SalesPage() {
       catch { setError('Đã lưu thay đổi, nhưng chưa tải lại được danh sách. Bấm Làm mới để cập nhật.'); }
     } catch (failure) {
       const message = failure.response?.data?.message || 'Không thể thực hiện thao tác. Vui lòng thử lại.';
-      if (modal) setFormError(message); else setError(message);
+      if (onError) onError(message);
+      else if (modal) setFormError(message);
+      else setError(message);
     } finally { mutationLock.current = false; setBusy(false); }
   };
 
@@ -317,7 +371,13 @@ export default function SalesPage() {
     let endpoint;
     let method = 'post';
     switch (modal.type) {
-      case 'customer': endpoint = `/customers${form.id ? `/${form.id}` : ''}`; method = form.id ? 'put' : 'post'; break;
+      case 'customer':
+        endpoint = `/customers${form.id ? `/${form.id}` : ''}`;
+        method = form.id ? 'put' : 'post';
+        payload.ownerId = form.autoAssign ? null : (form.ownerId || null);
+        payload.autoAssign = Boolean(form.autoAssign);
+        payload.assignTeamId = form.autoAssign && form.assignTeamId ? Number(form.assignTeamId) : null;
+        break;
       case 'contact': endpoint = `/customers/${modal.customerId}/contacts${form.id ? `/${form.id}` : ''}`; method = form.id ? 'put' : 'post'; break;
       case 'opportunity': endpoint = `/opportunities${form.id ? `/${form.id}` : ''}`; method = form.id ? 'put' : 'post'; break;
       case 'activity': endpoint = '/activities'; payload.opportunityId = form.opportunityId || null; break;
@@ -488,7 +548,15 @@ export default function SalesPage() {
     ) : (
   <div className="mx-auto max-w-[1600px] space-y-6 p-4 sm:p-6">
     <div className="flex flex-wrap items-start justify-between gap-4">
-      <div><h1 className="text-2xl font-bold tracking-tight text-slate-900">{context.sales ? 'Phòng Kinh doanh' : context.technicalReviewer ? 'Thẩm định & bàn giao Phòng Công nghệ' : 'Tiếp nhận bàn giao'}</h1><p className="mt-1 text-sm text-slate-600">{context.sales ? 'Khách hàng, cơ hội và giao dịch trong một luồng làm việc.' : 'Xác nhận hợp đồng và yêu cầu từ phòng Kinh doanh.'}</p></div>
+      <div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">{context.sales ? 'Phòng Kinh doanh' : context.technicalReviewer ? 'Thẩm định & bàn giao Phòng Công nghệ' : 'Tiếp nhận bàn giao'}</h1>
+          {context.sales && context.myCapabilities?.titleLabel && (
+            <span className="rounded-full border border-blue-200 bg-blue-50 px-3 py-0.5 text-xs font-semibold text-blue-800">{context.myCapabilities.titleLabel}</span>
+          )}
+        </div>
+        <p className="mt-1 text-sm text-slate-600">{context.sales ? 'Khách hàng, cơ hội, công việc, đội ngũ và tuyển dụng trong một luồng làm việc.' : 'Xác nhận hợp đồng và yêu cầu từ phòng Kinh doanh.'}</p>
+      </div>
       <button onClick={reload} disabled={busy} className={buttonClass}><RefreshCw size={16} />Làm mới</button>
     </div>
     <nav aria-label="Nghiệp vụ Kinh doanh" className="flex gap-5 overflow-x-auto border-b border-slate-200">{visibleTabs.map(item => <button key={item} onClick={() => setParams({ tab: item })} className={`whitespace-nowrap border-b-2 pb-3 text-sm font-semibold ${currentTab === item ? 'border-blue-700 text-blue-800' : 'border-transparent text-slate-600 hover:text-blue-700'}`}>{tabLabels[item]}</button>)}</nav>
@@ -517,7 +585,15 @@ export default function SalesPage() {
     </div>}
 
     {currentTab === 'customers' && <section className="space-y-4">
-      <Toolbar title="Khách hàng & đầu mối" onAdd={() => customerForm()} />
+      <Toolbar
+        title="Khách hàng & đầu mối"
+        onAdd={() => customerForm()}
+        extra={context.manager ? (
+          <button type="button" disabled={busy} onClick={openRebalanceModal} className={buttonClass}>
+            <Sparkles size={16} />Cân bằng tải tự động
+          </button>
+        ) : null}
+      />
       <DataTable rows={data.customers} columns={[{ key: 'name', label: 'Khách hàng', render: row => <button className="text-left font-semibold text-blue-800 hover:underline" onClick={() => inspectCustomer(row)}>{row.name}</button> }, { key: 'tax_code', label: 'Mã số thuế' }, { key: 'email', label: 'Email' }, { key: 'phone', label: 'Điện thoại' }, ownerColumn, { key: 'active', label: 'Tình trạng', render: row => row.active ? 'Hoạt động' : 'Ngừng hoạt động' }, { key: 'action', label: 'Thao tác', render: row => actionButton('Chỉnh sửa', () => customerForm(row)) }]} />
     </section>}
 
@@ -747,6 +823,35 @@ export default function SalesPage() {
     </section>}
 
     {currentTab === 'delivery' && <SalesSprintAndCrTab contracts={confirmedContracts} deliveryOverview={deliveryOverview} onChanged={refresh} />}
+    {currentTab === 'tasks' && (
+      <SalesTasksTab
+        tasks={tasksData}
+        orgData={orgData}
+        data={data}
+        context={context}
+        userId={userId}
+        busy={busy}
+        onRun={run}
+      />
+    )}
+    {currentTab === 'organization' && (
+      <SalesOrganizationTab
+        orgData={orgData}
+        context={context}
+        busy={busy}
+        onRun={run}
+      />
+    )}
+    {currentTab === 'hr' && (
+      <SalesHrTab
+        hrData={hrData}
+        orgData={orgData}
+        context={context}
+        busy={busy}
+        onRun={run}
+        onNavigateRecruitment={() => navigate(role === 'ceo' ? '/ceo/recruitment/requisitions' : role === 'giam_doc_phong_ban' ? '/director/recruitment/requisitions' : '/manager/recruitment/requisitions')}
+      />
+    )}
   </div>
     )}
 
@@ -786,6 +891,9 @@ export default function SalesPage() {
           setForm={setForm}
           data={data}
           context={context}
+          teams={orgData?.teams || []}
+          autoAssignPreview={autoAssignPreview}
+          onLoadAutoAssignPreview={loadAutoAssignPreview}
           preSalesCapacity={preSalesCapacity}
           selectedEngineerIds={selectedPreSalesEngIds}
           contractId={modal.contractId}
@@ -794,6 +902,65 @@ export default function SalesPage() {
         <div className="flex justify-end gap-3 border-t border-slate-200 pt-4"><button type="button" className={buttonClass} disabled={busy} onClick={closeModal}>Hủy</button><button type="submit" disabled={busy} className={primaryClass}>{busy ? 'Đang lưu…' : 'Xác nhận'}<ArrowRight size={16} /></button></div>
       </form>
     </Dialog>}
+
+    {rebalanceModal && (
+      <Dialog title="Cân bằng tải khách hàng tự động" busy={busy} onClose={() => setRebalanceModal(false)}>
+        <div className="space-y-4">
+          <p className="text-sm text-slate-600">
+            Hệ thống tự động chọn các khách hàng ở giai đoạn đầu (chưa ký hợp đồng xác nhận / chưa đàm phán cuối) của nhân sự vượt ngưỡng <b>max_active_customers</b> để điều chuyển sang nhân sự còn trống tải ít nhất.
+          </p>
+          <Field label="Phạm vi cân bằng (tùy chọn theo nhóm)">
+            <Select
+              value={rebalanceTeamId}
+              onChange={event => {
+                const nextTeam = event.target.value;
+                setRebalanceTeamId(nextTeam);
+                loadRebalancePreview(nextTeam);
+              }}
+              options={(orgData?.teams || []).filter(t => t.active).map(t => ({ value: String(t.id), label: `${t.code} · ${t.name}` }))}
+            />
+          </Field>
+          {rebalanceError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{rebalanceError}</p>}
+          {rebalancePreview && (
+            <div className="space-y-3">
+              <p className="rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-sm font-medium text-blue-900">
+                {rebalancePreview.message}
+              </p>
+              {rebalancePreview.transfers?.length > 0 && (
+                <DataTable
+                  rows={rebalancePreview.transfers.map(item => ({ ...item, id: item.customerId }))}
+                  columns={[
+                    { key: 'customerName', label: 'Khách hàng' },
+                    { key: 'fromOwnerName', label: 'Chuyển từ', render: row => <span>{row.fromOwnerName} <span className="text-xs text-slate-500">({row.fromLoad})</span></span> },
+                    { key: 'toOwnerName', label: 'Chuyển sang', render: row => <span className="font-semibold text-blue-800">{row.toOwnerName} <span className="text-xs font-normal text-slate-500">({row.toLoad})</span></span> },
+                  ]}
+                />
+              )}
+            </div>
+          )}
+          <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">
+            <button type="button" className={buttonClass} disabled={busy} onClick={() => setRebalanceModal(false)}>Đóng</button>
+            <button
+              type="button"
+              className={primaryClass}
+              disabled={busy || !rebalancePreview?.transferCount}
+              onClick={() => run(
+                () => api.post('/api/sales/customers/rebalance', {
+                  teamId: rebalanceTeamId ? Number(rebalanceTeamId) : null,
+                  dryRun: false,
+                }),
+                `Đã tự động điều chuyển ${rebalancePreview?.transferCount || 0} khách hàng để cân bằng tải.`,
+                () => setRebalanceModal(false),
+                setRebalanceError,
+              )}
+            >
+              {busy ? 'Đang điều chuyển…' : `Thực hiện phân bổ (${rebalancePreview?.transferCount || 0})`}
+              <ArrowRight size={16} />
+            </button>
+          </div>
+        </div>
+      </Dialog>
+    )}
 
     <ProvisionProjectFromHandoverModal
       isOpen={Boolean(provisionHandover)}

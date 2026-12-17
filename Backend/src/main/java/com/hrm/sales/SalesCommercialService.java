@@ -45,6 +45,7 @@ public class SalesCommercialService {
 
     @Transactional
     public long createQuotation(long actorId,Quotation command) {
+        access.requireCapability(access.actor(actorId), "QUOTATION", "Chức danh hiện tại không có quyền lập báo giá");
         var opportunity = workspace.opportunity(actorId,command.opportunityId(),true);
         var customer = workspace.customer(actorId,number(opportunity,"customer_id"),true);
         requireOpen(opportunity);
@@ -167,6 +168,7 @@ public class SalesCommercialService {
 
     @Transactional
     public long sendHandover(long actorId,long contractId,Handover command) {
+        access.requireCapability(access.actor(actorId), "HANDOVER", "Chức danh hiện tại không có quyền gửi bàn giao hợp đồng");
         var contract = contract(actorId,contractId);
         workspace.customer(actorId,number(contract,"customer_id"),true);
         contract = contract(actorId,contractId);

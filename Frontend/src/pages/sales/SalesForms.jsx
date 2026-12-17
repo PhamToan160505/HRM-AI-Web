@@ -22,7 +22,7 @@ const todayIsoLocal = () => {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 };
 
-export function SalesFormFields({ type, form, setForm, data, context, preSalesCapacity, selectedEngineerIds = [], contractId }) {
+export function SalesFormFields({ type, form, setForm, data, context, teams = [], autoAssignPreview = null, onLoadAutoAssignPreview, preSalesCapacity, selectedEngineerIds = [], contractId }) {
   const change = (key, value) => setForm(previous => ({ ...previous, [key]: value }));
   const field = (key, label, attributes = {}) => <Field key={key} label={label} value={form[key] ?? ''} onChange={event => change(key, event.target.value)} {...attributes} />;
   const area = (key, label, required = true) => <Field label={label}><textarea required={required} maxLength={10000} rows={3} value={form[key] || ''} onChange={event => change(key, event.target.value)} className={inputClass} /></Field>;
@@ -38,7 +38,57 @@ export function SalesFormFields({ type, form, setForm, data, context, preSalesCa
     {field('phone', 'Điện thoại', { maxLength: 30 })}
     {field('address', 'Địa chỉ', { maxLength: 500 })}
     {field('source', 'Nguồn tiếp cận', { maxLength: 150 })}
-    {select('ownerId', 'Người phụ trách', options(context.owners, row => row.ho_ten), true, !context.manager)}
+    {context.manager && !form.id && (
+      <div className="sm:col-span-2 rounded-xl border border-blue-200 bg-blue-50/60 p-4 space-y-3">
+        <label className="flex items-start gap-3 text-sm font-semibold text-blue-950 cursor-pointer">
+          <input
+            type="checkbox"
+            className="mt-0.5 accent-blue-700"
+            checked={!!form.autoAssign}
+            onChange={event => {
+              const enabled = event.target.checked;
+              setForm(previous => ({ ...previous, autoAssign: enabled, ...(enabled ? { ownerId: '' } : {}) }));
+              if (enabled) onLoadAutoAssignPreview?.(form.assignTeamId || '');
+            }}
+          />
+          <span>Tự động phân công cho nhân viên ít tải nhất (Least-Loaded + Round-Robin)</span>
+        </label>
+        {form.autoAssign && (
+          <div className="grid gap-3 sm:grid-cols-2 items-end">
+            <Field label="Lọc theo đội nhóm Kinh doanh (tùy chọn)">
+              <Select
+                value={form.assignTeamId ?? ''}
+                onChange={event => {
+                  const nextTeam = numberValue(event.target.value);
+                  change('assignTeamId', nextTeam);
+                  onLoadAutoAssignPreview?.(nextTeam);
+                }}
+                options={teams.filter(t => t.active).map(t => ({ value: t.id, label: `${t.code} · ${t.name}` }))}
+              />
+            </Field>
+            <div className="rounded-lg border border-blue-200 bg-white px-3.5 py-2.5 text-xs text-slate-700">
+              {autoAssignPreview?.recommended ? (
+                <>
+                  <p className="font-semibold text-blue-900">
+                    Dự kiến giao cho: {autoAssignPreview.recommended.ho_ten}
+                  </p>
+                  <p className="mt-0.5 text-slate-600">
+                    {autoAssignPreview.recommended.sales_title_label} · Tải hiện tại:{' '}
+                    <strong>{autoAssignPreview.recommended.active_customers}/{autoAssignPreview.recommended.max_active_customers} KH</strong> ({autoAssignPreview.recommended.utilization_percent}%)
+                  </p>
+                  {autoAssignPreview.allOverloaded && (
+                    <p className="mt-1 font-semibold text-amber-700">Lưu ý: Toàn bộ ứng viên đều đã chạm ngưỡng tải, vẫn chọn người ít tải nhất.</p>
+                  )}
+                </>
+              ) : (
+                <p className="text-slate-500">Chưa tìm thấy nhân viên phù hợp trong phạm vi đã chọn.</p>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    )}
+    {select('ownerId', 'Người phụ trách', options(context.owners, row => row.ho_ten), !form.autoAssign, !context.manager || !!form.autoAssign)}
     <Field label="Tình trạng"><select className={inputClass} value={String(form.active)} onChange={event => change('active', event.target.value === 'true')}><option value="true">Hoạt động</option><option value="false">Ngừng hoạt động</option></select></Field>
     <div className="sm:col-span-2">{area('notes', 'Ghi chú', false)}</div>
   </div>;

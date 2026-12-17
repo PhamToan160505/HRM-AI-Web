@@ -54,6 +54,7 @@ public class SalesContractService {
 
     @Transactional
     public long create(long actorId,ContractDraft command) {
+        access.requireCapability(access.actor(actorId), "CONTRACT", "Chức danh hiện tại không có quyền lập nháp hợp đồng");
         var initial=workspace.row("SELECT * FROM sales_quotations WHERE id=?",command.quotationId());
         var opportunity=workspace.opportunity(actorId,number(initial,"opportunity_id"),true);
         var quote=workspace.row("SELECT * FROM sales_quotations WHERE id=? FOR UPDATE",command.quotationId());
