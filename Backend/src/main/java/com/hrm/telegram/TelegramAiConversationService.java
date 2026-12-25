@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.hrm.ai.entity.ChatMessage;
 import com.hrm.ai.service.GeminiClientService;
+import com.hrm.attendance.dto.AttendanceDaySummary;
 import com.hrm.attendance.repository.AttendanceRepository;
 import com.hrm.common.entity.Role;
 import com.hrm.common.payroll.repository.PayrollRepository;
@@ -73,26 +74,69 @@ public class TelegramAiConversationService {
                 }
             });
 
+    private static final int MAX_HISTORY = 20;
+    private static final int MAX_TOOL_ROUNDS = 3;
+    private static final String BUSY_MESSAGE = "⚠️ AI đang quá tải hoặc mất kết nối, bạn thử lại sau ít phút nhé.\n"
+            + "Trong lúc chờ có thể xem số liệu ngay bằng lệnh: /dashboard, /chamcong, /luong, /tuyendung, /request.";
+
     @Transactional
     public String chat(String chatId, String senderName, String message) {
+        List<ChatMessage> history = conversationHistory.getOrDefault(chatId, List.of());
+        // Làm việc trên bản sao: lượt hỏi lỗi hoặc dữ liệu tra cứu tạm không được lẫn vào câu hỏi sau.
+        List<ChatMessage> turn = new ArrayList<>(history);
+        turn.add(ChatMessage.builder().role("user").content(message).build());
+        String answer;
         try {
-            List<ChatMessage> history = conversationHistory
-                    .computeIfAbsent(chatId, k -> new ArrayList<>());
-            history.add(ChatMessage.builder().role("user").content(message).build());
-            if (history.size() > 40) {
-                history = new ArrayList<>(history.subList(history.size() - 40, history.size()));
-                conversationHistory.put(chatId, history);
-            }
-            String systemPrompt = buildSystemPrompt();
-            JsonNode tools = buildToolsDeclaration();
-            String rawResponse1 = geminiClientService.callGeminiChat(systemPrompt, history, tools).block();
-            String finalAnswer = handleGeminiResponse(rawResponse1, history, systemPrompt);
-            history.add(ChatMessage.builder().role("model").content(finalAnswer).build());
-            return finalAnswer;
+            answer = askGemini(buildSystemPrompt(), turn);
         } catch (Exception e) {
             log.error("[TelegramAI] Loi xu ly tin nhan tu chatId={}: {}", chatId, e.getMessage(), e);
-            return "Xin loi, toi dang gap su co ket noi. Vui long thu lai sau hoac dung lenh /dashboard.";
+            return BUSY_MESSAGE;
         }
+        if (answer == null || answer.isBlank()) return BUSY_MESSAGE;
+
+        List<ChatMessage> updated = new ArrayList<>(history);
+        updated.add(ChatMessage.builder().role("user").content(message).build());
+        updated.add(ChatMessage.builder().role("model").content(answer).build());
+        if (updated.size() > MAX_HISTORY) {
+            updated = new ArrayList<>(updated.subList(updated.size() - MAX_HISTORY, updated.size()));
+        }
+        conversationHistory.put(chatId, updated);
+        return answer;
+    }
+
+    /** Gọi AI, chạy mọi hàm tra cứu AI yêu cầu (câu hỏi nhiều ý có thể cần nhiều hàm) rồi lấy câu trả lời cuối. */
+    private String askGemini(String systemPrompt, List<ChatMessage> turn) throws Exception {
+        JsonNode tools = buildToolsDeclaration();
+        for (int round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+            String raw = geminiClientService.callGeminiChat(systemPrompt, turn,
+                    round < MAX_TOOL_ROUNDS ? tools : null).block();
+            if (raw == null || raw.isBlank()) return null;
+
+            JsonNode parts = objectMapper.readTree(raw).at("/candidates/0/content/parts");
+            List<JsonNode> calls = new ArrayList<>();
+            for (JsonNode part : parts) if (part.has("functionCall")) calls.add(part.get("functionCall"));
+            if (calls.isEmpty()) {
+                return parts.isArray() && !parts.isEmpty()
+                        ? geminiClientService.extractTextFromGeminiResponse(raw) : null;
+            }
+
+            StringBuilder names = new StringBuilder();
+            StringBuilder results = new StringBuilder();
+            for (JsonNode call : calls) {
+                String name = call.path("name").asText();
+                log.info("[TelegramAI] AI yeu cau function: {} voi args: {}", name, call.get("args"));
+                JsonNode result = executeFunction(name, call.get("args"));
+                names.append(names.isEmpty() ? "" : ", ").append(name);
+                results.append("Kết quả hàm '").append(name).append("': ").append(result).append("\n");
+            }
+            turn.add(ChatMessage.builder().role("model")
+                    .content("Đã gọi hàm " + names + " để tra cứu dữ liệu.").build());
+            turn.add(ChatMessage.builder().role("user")
+                    .content(results + "\nDùng đúng các số liệu trên để trả lời đủ mọi ý trong câu hỏi của người dùng. "
+                            + "Nếu còn thiếu dữ liệu cho ý nào thì gọi thêm hàm phù hợp; không có hàm thì nói rõ là chưa tra cứu được.")
+                    .build());
+        }
+        return null;
     }
 
     public void clearHistory(String chatId) {
@@ -114,7 +158,7 @@ public class TelegramAiConversationService {
             long totalEmp = userRepository.countByRoleIn(EMPLOYEE_ROLES);
             long activeEmp = userRepository.countByActiveAndRoleIn(true, EMPLOYEE_ROLES);
             sb.append("- Tổng nhân viên (đang làm việc): ").append(activeEmp).append("/").append(totalEmp).append(" người\n");
-            List<Object[]> deptDist = userRepository.getDepartmentDistributionRaw();
+            List<Object[]> deptDist = userRepository.getActiveDepartmentHeadcounts();
             if (!deptDist.isEmpty()) {
                 sb.append("- Phân bổ phòng ban: ");
                 for (Object[] row : deptDist) {
@@ -125,11 +169,12 @@ public class TelegramAiConversationService {
         } catch (Exception ignored) {}
 
         try {
-            long present = attendanceRepository.countByDateAndStatus(today, "PRESENT");
-            long late    = attendanceRepository.countByDateAndStatus(today, "LATE");
-            long absent  = attendanceRepository.countByDateAndStatus(today, "ABSENT");
-            sb.append("- Chấm công hôm nay: ").append(present).append(" đúng giờ, ")
-              .append(late).append(" đi muộn, ").append(absent).append(" vắng mặt\n");
+            AttendanceDaySummary att = attendanceOf(today);
+            sb.append("- Chấm công hôm nay: ").append(att.present()).append(" đúng giờ, ")
+              .append(att.late()).append(" đi muộn, ").append(att.onLeave()).append(" nghỉ phép/WFH đã duyệt, ")
+              .append(att.absent()).append(" vắng (chưa chấm công, không có đơn)");
+            if (!att.workingDay()) sb.append(" - hôm nay là ngày nghỉ nên không tính vắng");
+            sb.append("\n");
         } catch (Exception ignored) {}
 
         try {
@@ -151,12 +196,16 @@ public class TelegramAiConversationService {
                 sb.append("- Lương tháng ").append(now.getMonthValue()).append("/").append(now.getYear())
                   .append(": Tổng net=").append(String.format("%,.0f", totalNet))
                   .append(" VNĐ, ").append(approved).append("/").append(payrolls.size()).append(" đã duyệt\n");
+            } else {
+                sb.append("- Lương tháng ").append(now.getMonthValue()).append("/").append(now.getYear())
+                  .append(": chưa lập bảng lương\n");
             }
         } catch (Exception ignored) {}
 
         try {
             long pendingRequests = employeeRequestRepository.findAll().stream()
-                    .filter(r -> r.getStatus() == RequestStatus.PENDING).count();
+                    .filter(r -> r.getStatus() == RequestStatus.PENDING
+                            || r.getStatus() == RequestStatus.FORWARDED).count();
             if (pendingRequests > 0) {
                 sb.append("- CÓ ").append(pendingRequests).append(" ĐƠN ĐANG CHỜ PHÊ DUYỆT!\n");
             } else {
@@ -176,7 +225,9 @@ public class TelegramAiConversationService {
         sb.append("9. Khi cần số liệu chi tiết hơn (phòng ban, lương, đơn chờ duyệt, chấm công), hãy sử dụng Function Calling để truy vấn CSDL thực tế.\n");
         sb.append("10. Với câu hỏi về duyệt đơn: nhắc người dùng dùng lệnh /request rồi /duyet [ID] hoặc /tuchoi [ID].\n");
         sb.append("11. Không trả lời các câu hỏi hoàn toàn không liên quan đến công ty/nhân sự.\n");
-        sb.append("12. Trả lời ngắn gọn, súc tích, tự nhiên, thân thiện và BẮT BUỘC BẰNG TIẾNG VIỆT CÓ DẤU.\n");
+        sb.append("12. Trả lời ngắn gọn, súc tích, tự nhiên, thân thiện và BẮT BUỘC BẰNG TIẾNG VIỆT CÓ DẤU. Không dùng ký hiệu markdown (**, #, bảng).\n");
+        sb.append("13. Câu hỏi có nhiều ý thì phải trả lời đủ từng ý, có thể gọi nhiều hàm cùng lúc. Chỉ trả lời câu hỏi MỚI NHẤT, không lặp lại câu trả lời cũ.\n");
+        sb.append("14. TUYỆT ĐỐI không tự bịa số liệu, tên người. Không có dữ liệu hoặc không có hàm phù hợp thì nói rõ là chưa tra cứu được.\n");
 
         return sb.toString();
     }
@@ -278,47 +329,10 @@ public class TelegramAiConversationService {
         return tools;
     }
 
-    private String handleGeminiResponse(String rawResponse, List<ChatMessage> history, String systemPrompt) {
-        if (rawResponse == null) return "Xin loi, khong nhan duoc phan hoi tu AI. Vui long thu lai.";
-        try {
-            JsonNode root = objectMapper.readTree(rawResponse);
-            JsonNode candidates = root.get("candidates");
-            if (candidates == null || !candidates.isArray() || candidates.size() == 0) {
-                return geminiClientService.extractTextFromGeminiResponse(rawResponse);
-            }
-            JsonNode parts = candidates.get(0).get("content").get("parts");
-            if (parts == null || !parts.isArray()) {
-                return geminiClientService.extractTextFromGeminiResponse(rawResponse);
-            }
-            for (JsonNode part : parts) {
-                if (part.has("functionCall")) {
-                    JsonNode fc = part.get("functionCall");
-                    String funcName = fc.get("name").asText();
-                    JsonNode args = fc.get("args");
-                    log.info("[TelegramAI] AI yeu cau function: {} voi args: {}", funcName, args);
-                    JsonNode funcResult = executeFunction(funcName, args);
-                    log.info("[TelegramAI] Function result: {}", funcResult);
-                    history.add(ChatMessage.builder()
-                            .role("model")
-                            .content("Da goi ham " + funcName + " de tra cuu du lieu.")
-                            .build());
-                    history.add(ChatMessage.builder()
-                            .role("user")
-                            .content("Ket qua tu he thong DB sau khi goi ham '" + funcName + "': " + funcResult.toString()
-                                    + "\n\nHay dung du lieu nay de tra loi cau hoi cua nguoi dung mot cach tu nhien, chinh xac va ro rang bang tieng Viet co dau. Khong dung markdown.")
-                            .build());
-                    String rawResponse2 = geminiClientService.callGeminiChat(systemPrompt, history, null).block();
-                    String answer2 = geminiClientService.extractTextFromGeminiResponse(rawResponse2);
-                    history.remove(history.size() - 1);
-                    history.remove(history.size() - 1);
-                    return answer2 != null && !answer2.isBlank() ? answer2 : "AI khong the xu ly ket qua. Vui long thu lai.";
-                }
-            }
-            return geminiClientService.extractTextFromGeminiResponse(rawResponse);
-        } catch (Exception e) {
-            log.error("[TelegramAI] Loi parse Gemini response: {}", e.getMessage(), e);
-            return geminiClientService.extractTextFromGeminiResponse(rawResponse);
-        }
+    private AttendanceDaySummary attendanceOf(LocalDate date) {
+        return AttendanceDaySummary.of(date, attendanceRepository.countHolidays(date) > 0,
+                userRepository.countByActiveAndRoleIn(true, EMPLOYEE_ROLES),
+                attendanceRepository.findActiveStaffByDate(date, EMPLOYEE_ROLES));
     }
 
     private JsonNode executeFunction(String functionName, JsonNode args) {
@@ -334,14 +348,15 @@ public class TelegramAiConversationService {
                     result.put("dangLamViec", active);
                     result.put("daNghiViec", inactive);
                     ObjectNode deptNode = result.putObject("phanBoPHongBan");
-                    userRepository.getDepartmentDistributionRaw().forEach(row -> {
+                    userRepository.getActiveDepartmentHeadcounts().forEach(row -> {
                         if (row[0] != null) deptNode.put(row[0].toString(), ((Number) row[1]).longValue());
                     });
                 }
                 case "get_all_departments" -> {
                     result.put("status", "success");
                     ArrayNode depts = result.putArray("phongBan");
-                    userRepository.getDepartmentDistributionRaw().forEach(row -> {
+                    result.put("tongSoPhongBan", departmentRepository.count());
+                    userRepository.getActiveDepartmentHeadcounts().forEach(row -> {
                         ObjectNode d = depts.addObject();
                         d.put("ten", row[0] != null ? row[0].toString() : "Chua phan cong");
                         d.put("soNguoi", ((Number) row[1]).longValue());
@@ -357,9 +372,9 @@ public class TelegramAiConversationService {
                     } else {
                         result.put("status", "success");
                         result.put("tenPhong", dept.getTenPhong());
-                        result.put("soNhanVien", userRepository.countByDepartmentId(dept.getId()));
+                        result.put("soNhanVien", userRepository.countByDepartmentIdAndActiveTrue(dept.getId()));
                         ObjectNode roleNode = result.putObject("phanCapRole");
-                        userRepository.getRoleDistributionByDepartmentId(dept.getId())
+                        userRepository.getActiveRoleDistributionByDepartmentId(dept.getId())
                                 .forEach(row -> roleNode.put(row[0].toString(), (Long) row[1]));
                     }
                 }
@@ -389,17 +404,32 @@ public class TelegramAiConversationService {
                     LocalDate now = LocalDate.now();
                     int month = (args != null && args.has("month")) ? args.get("month").asInt() : now.getMonthValue();
                     int year  = (args != null && args.has("year"))  ? args.get("year").asInt()  : now.getYear();
+                    boolean askedSpecificMonth = args != null && args.has("month");
                     var payrolls = payrollRepository.findByMonthAndYear(month, year);
-                    if (payrolls.isEmpty() && (month == now.getMonthValue() && year == now.getYear())) {
+                    if (payrolls.isEmpty() && !askedSpecificMonth && (month == now.getMonthValue() && year == now.getYear())) {
                         LocalDate prev = now.minusMonths(1);
                         payrolls = payrollRepository.findByMonthAndYear(prev.getMonthValue(), prev.getYear());
-                        if (!payrolls.isEmpty()) { month = prev.getMonthValue(); year = prev.getYear(); }
+                        if (!payrolls.isEmpty()) {
+                            month = prev.getMonthValue();
+                            year = prev.getYear();
+                            result.put("luuY", "Tháng " + now.getMonthValue() + "/" + now.getYear()
+                                    + " chưa lập bảng lương; đây là số liệu tháng gần nhất, phải nói rõ tháng khi trả lời.");
+                        }
                     }
                     result.put("status", "success");
                     result.put("thang", month);
                     result.put("nam", year);
                     if (payrolls.isEmpty()) {
-                        result.put("thongBao", "Chua co du lieu luong thang " + month + "/" + year);
+                        result.put("thongBao", "Chưa lập bảng lương tháng " + month + "/" + year);
+                        LocalDate latest = LocalDate.of(year, month, 1);
+                        for (int back = 1; back <= 6; back++) {
+                            LocalDate candidate = latest.minusMonths(back);
+                            if (!payrollRepository.findByMonthAndYear(candidate.getMonthValue(), candidate.getYear()).isEmpty()) {
+                                result.put("thangGanNhatDaCoBangLuong", candidate.getMonthValue() + "/" + candidate.getYear());
+                                result.put("goiY", "Nếu người dùng hỏi chung về bảng lương hiện tại thì gọi lại hàm này với tháng gần nhất.");
+                                break;
+                            }
+                        }
                     } else {
                         double net   = payrolls.stream().mapToDouble(p -> p.getNetSalary() != null ? p.getNetSalary() : 0).sum();
                         double gross = payrolls.stream().mapToDouble(p -> p.getGrossSalary() != null ? p.getGrossSalary() : 0).sum();
@@ -408,6 +438,11 @@ public class TelegramAiConversationService {
                         long approved = payrolls.stream().filter(p -> "PAID".equals(p.getStatus()) || "APPROVED_BY_CEO".equals(p.getStatus()) || "APPROVED".equals(p.getStatus())).count();
                         result.put("soNhanVien", payrolls.size());
                         result.put("daDuyet", approved);
+                        ObjectNode statuses = result.putObject("trangThaiPhieuLuong");
+                        payrolls.stream().collect(java.util.stream.Collectors.groupingBy(
+                                        p -> com.hrm.ai.service.HrmAiFallbackService.translatePayrollStatus(p.getStatus()),
+                                        java.util.stream.Collectors.counting()))
+                                .forEach(statuses::put);
                         result.put("tongGross", String.format("%,.0f VND", gross));
                         result.put("tongNet", String.format("%,.0f VND", net));
                         result.put("luongTrungBinh", String.format("%,.0f VND", avg));
@@ -433,19 +468,20 @@ public class TelegramAiConversationService {
                 }
                 case "get_today_attendance" -> {
                     LocalDate today = LocalDate.now();
-                    long present = attendanceRepository.countByDateAndStatus(today, "PRESENT");
-                    long late    = attendanceRepository.countByDateAndStatus(today, "LATE");
-                    long absent  = attendanceRepository.countByDateAndStatus(today, "ABSENT");
-                    long onLeave = attendanceRepository.countByDateAndStatus(today, "ON_LEAVE");
-                    long totalActive = userRepository.countByActiveAndRoleIn(true, EMPLOYEE_ROLES);
+                    AttendanceDaySummary att = attendanceOf(today);
                     result.put("status", "success");
                     result.put("ngay", today.format(DATE_FMT));
-                    result.put("dungGio", present);
-                    result.put("diMuon", late);
-                    result.put("vangMat", absent);
-                    result.put("nghiPhep", onLeave);
-                    result.put("tongNhanVienActive", totalActive);
-                    result.put("chuaChamCong", Math.max(0, totalActive - present - late - absent - onLeave));
+                    result.put("laNgayLamViec", att.workingDay());
+                    result.put("tongNhanVienDangLamViec", att.totalEmployees());
+                    result.put("daDiLam", att.presentOrLate());
+                    result.put("dungGio", att.present());
+                    result.put("diMuon", att.late());
+                    result.put("nghiPhepHoacWfhDaDuyet", att.onLeave());
+                    result.put("vangMat", att.absent());
+                    result.put("chuaChamCong", att.notCheckedIn());
+                    result.put("ghiChu", att.workingDay()
+                            ? "vangMat = số người chưa chấm công và không có đơn nghỉ được duyệt"
+                            : "Hôm nay là cuối tuần/ngày lễ nên không tính vắng mặt");
                 }
                 case "get_recent_employees" -> {
                     var users = userRepository.findAll().stream()

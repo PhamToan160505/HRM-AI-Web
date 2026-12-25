@@ -89,6 +89,9 @@ public class PayrollService {
     private final PayrollReportRepository payrollReportRepository;
     private final FinanceAccess financeAccess;
     private final EmployeeRequestRepository employeeRequestRepository;
+    /** Hoàn ứng chứng chỉ "gộp kỳ lương" (phân hệ Tài chính - Công nghệ) — BUG-09. */
+    private final com.hrm.techfinance.repository.TechCertReimbursementRepository certReimbursementRepository;
+    private final org.springframework.beans.factory.ObjectProvider<com.hrm.techfinance.service.TechFinanceIntegrationService> techFinanceService;
 
     @Value("${payroll.late-free-times:1}")
     private int lateFreeTimes;
@@ -177,12 +180,19 @@ public class PayrollService {
         Map<Long, String> names = userRepository.findAllById(userIds).stream()
                 .collect(Collectors.toMap(User::getId, User::getHoTen));
 
+        Map<Long, Double> bundled = bundledReimbursements(month, year);
+
         List<PayrollBatchView> result = new ArrayList<>();
         for (Department d : departments) {
             PayrollReport r = reportsByDept.get(d.getId());
             // Phòng đã khóa và không có kỳ lương thì không cần hiển thị.
             if (r == null && Boolean.TRUE.equals(d.getIsLock())) continue;
-            result.add(toView(d, r, month, year, user, names));
+            double reimbursement = 0.0;
+            if (r != null && r.getGeneratedAt() != null && !bundled.isEmpty()) {
+                reimbursement = payrollRepository.findByPayrollReportId(r.getId()).stream()
+                        .mapToDouble(p -> bundled.getOrDefault(p.getEmployeeId(), 0.0)).sum();
+            }
+            result.add(toView(d, r, month, year, user, names, reimbursement));
         }
         return result;
     }
@@ -578,12 +588,26 @@ public class PayrollService {
         List<Payroll> payrolls = syncPayrollStatus(report, PAID);
         payrollReportRepository.save(report);
 
+        // BUG-09: hoàn ứng chứng chỉ "gộp kỳ lương" được chi cùng bảng lương này
+        Map<Long, Double> bundled = bundledReimbursements(report.getMonth(), report.getYear());
         for (Payroll p : payrolls) {
+            double reimb = bundled.getOrDefault(p.getEmployeeId(), 0.0);
+            String body = "Lương thực nhận tháng " + period(report) + ": " + formatVnd(p.getNetSalary())
+                    + (reimb > 0 ? ". Hoàn ứng chứng chỉ (miễn thuế): " + formatVnd(reimb)
+                            + ". Tổng chuyển khoản: " + formatVnd(nz(p.getNetSalary()) + reimb) : "")
+                    + ". Xem chi tiết trong mục Phiếu lương.";
             notificationService.createNotification(p.getEmployeeId(), "PAYROLL",
-                    "Đã chi trả lương tháng " + period(report),
-                    "Lương thực nhận tháng " + period(report) + ": " + formatVnd(p.getNetSalary())
-                            + ". Xem chi tiết trong mục Phiếu lương.",
+                    "Đã chi trả lương tháng " + period(report), body,
                     "binh_thuong", payslipLink(p.getEmployeeId()));
+        }
+        if (!bundled.isEmpty()) {
+            String ref = report.getPaymentReference() != null ? report.getPaymentReference() : "KY-LUONG-" + report.getYear() + "-" + report.getMonth();
+            com.hrm.techfinance.service.TechFinanceIntegrationService tf = techFinanceService.getIfAvailable();
+            if (tf != null) {
+                tf.markPayrollBundledReimbursementsDisbursed(
+                        payrolls.stream().map(Payroll::getEmployeeId).toList(),
+                        YearMonth.of(report.getYear(), report.getMonth()), ref, user.getUserId());
+            }
         }
         return report;
     }
@@ -602,12 +626,15 @@ public class PayrollService {
                 .stream().collect(Collectors.toMap(User::getId, Function.identity()));
 
         String content = "Luong T" + report.getMonth() + "/" + report.getYear();
+        Map<Long, Double> bundled = bundledReimbursements(report.getMonth(), report.getYear());
         StringBuilder sb = new StringBuilder("STT,Ma NV,Ho ten,So tai khoan,Ngan hang,So tien,Noi dung\n");
         int i = 1;
         double total = 0;
         for (Payroll p : payrolls) {
             User u = users.get(p.getEmployeeId());
-            long amount = Math.round(nz(p.getNetSalary()));
+            double reimb = bundled.getOrDefault(p.getEmployeeId(), 0.0);
+            // BUG-09: số tiền chuyển = lương thực nhận + hoàn ứng chứng chỉ gộp kỳ lương (miễn thuế)
+            long amount = Math.round(nz(p.getNetSalary()) + reimb);
             total += amount;
             sb.append(i++).append(',')
                     .append(csv(u != null ? u.getMaNhanVien() : String.valueOf(p.getEmployeeId()))).append(',')
@@ -615,7 +642,7 @@ public class PayrollService {
                     .append(",") // Số tài khoản: hệ thống chưa lưu, kế toán bổ sung trước khi tải lên ngân hàng
                     .append(",")
                     .append(amount).append(',')
-                    .append(csv(content + " - " + (u != null ? u.getHoTen() : ""))).append('\n');
+                    .append(csv(content + (reimb > 0 ? " + hoan ung CC" : "") + " - " + (u != null ? u.getHoTen() : ""))).append('\n');
         }
         sb.append(",,TONG CONG,,,").append(Math.round(total)).append(",\n");
         return sb.toString();
@@ -811,7 +838,7 @@ public class PayrollService {
     }
 
     private PayrollBatchView toView(Department d, PayrollReport r, int month, int year,
-                                    CustomUserDetails user, Map<Long, String> names) {
+                                    CustomUserDetails user, Map<Long, String> names, double reimbursement) {
         String status = r == null ? OPEN : r.getStatus();
         boolean hasDirector = !directorsOf(d.getId()).isEmpty();
         List<String> actions = new ArrayList<>();
@@ -853,6 +880,8 @@ public class PayrollService {
                 r == null ? payrollEmployees(d.getId(), month, year).size() : r.getTotalEmployees(),
                 r == null ? null : r.getTotalGrossSalary(),
                 r == null ? null : r.getTotalNetSalary(),
+                r == null ? null : reimbursement,
+                r == null || r.getTotalNetSalary() == null ? null : r.getTotalNetSalary() + reimbursement,
                 hasDirector,
                 r == null ? null : names.get(r.getAttendanceClosedBy()),
                 r == null ? null : r.getAttendanceClosedAt(),
@@ -909,6 +938,23 @@ public class PayrollService {
                         e.getId(), ym.atDay(1), ym.atEndOfMonth(), "PENDING"))
                 .map(User::getHoTen)
                 .toList();
+    }
+
+    /**
+     * BUG-09: tổng hoàn ứng chứng chỉ chọn "gộp kỳ lương" (NEXT_PAYROLL) của tháng, theo nhân viên.
+     * Gồm khoản đã duyệt chi (FINANCE_APPROVED) và khoản đã chi cùng kỳ lương (DISBURSED).
+     */
+    Map<Long, Double> bundledReimbursements(int month, int year) {
+        if (certReimbursementRepository == null) return Map.of();
+        String ym = String.format("%04d-%02d", year, month);
+        Map<Long, Double> result = new HashMap<>();
+        for (com.hrm.techfinance.entity.TechCertReimbursement c : certReimbursementRepository
+                .findByPayoutMethodAndPayoutPayrollMonthAndStatusIn("NEXT_PAYROLL", ym, List.of("FINANCE_APPROVED", "DISBURSED"))) {
+            java.math.BigDecimal amt = c.getApprovedAmountVnd() != null ? c.getApprovedAmountVnd() : c.getRequestedAmountVnd();
+            if (amt == null || amt.signum() <= 0 || c.getEmployeeId() == null) continue;
+            result.merge(c.getEmployeeId(), amt.doubleValue(), Double::sum);
+        }
+        return result;
     }
 
     private List<String> employeesWithPendingRequests(List<User> employees, int month, int year) {

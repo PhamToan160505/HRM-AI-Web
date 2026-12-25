@@ -501,10 +501,10 @@ public class ElectronicContractSigningService {
                 }
 
                 String cleanHeaderCheck = ascii(lineStr);
-                boolean isHeader = cleanHeaderCheck.startsWith("Dieu ") || cleanHeaderCheck.startsWith("Nguoi ")
+                boolean isHeader = cleanHeaderCheck.length() <= 80 && (cleanHeaderCheck.startsWith("Dieu ") || cleanHeaderCheck.startsWith("Nguoi ")
                         || cleanHeaderCheck.startsWith("Dieu khoan") || cleanHeaderCheck.startsWith("Chuc danh")
                         || cleanHeaderCheck.equalsIgnoreCase("HOP DONG LAO DONG")
-                        || cleanHeaderCheck.equalsIgnoreCase("Employment Contract");
+                        || cleanHeaderCheck.equalsIgnoreCase("Employment Contract"));
 
                 PDFont font = isHeader ? fontBold : fontRegular;
                 float fontSize = isHeader ? 11 : 10;
@@ -546,13 +546,9 @@ public class ElectronicContractSigningService {
                 .replaceAll("(?i)</p>", "\n\n")
                 .replaceAll("(?i)</h[1-6]>", "\n\n")
                 .replaceAll("(?i)</section>", "\n\n")
-                .replaceAll("(?i)<[^>]+>", " ")
-                .replaceAll("&nbsp;", " ")
-                .replaceAll("&amp;", "&")
-                .replaceAll("&lt;", "<")
-                .replaceAll("&gt;", ">")
-                .replaceAll("&quot;", "\"")
-                .replaceAll("&#39;", "'");
+                .replaceAll("(?i)<[^>]+>", " ");
+        // Hợp đồng cũ lưu tiếng Việt dạng &aacute;, &ocirc;... nên phải giải mã toàn bộ entity.
+        text = org.springframework.web.util.HtmlUtils.htmlUnescape(text).replace('\u00A0', ' ');
         String[] lines = text.split("\r?\n");
         StringBuilder sb = new StringBuilder();
         for (String line : lines) {
@@ -600,7 +596,13 @@ public class ElectronicContractSigningService {
                 write(document, canvas, 54, 688, 11, "Signed at: " + signedAt.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME) + " Asia/Ho_Chi_Minh");
                 write(document, canvas, 54, 668, 11, "IP evidence: " + ipAddress);
                 write(document, canvas, 54, 638, 10, "Consent version: " + CONSENT_VERSION);
-                write(document, canvas, 54, 620, 9, CONSENT_TEXT);
+                PDFont consentFont = loadFont(document, false);
+                String consent = consentFont instanceof PDType0Font ? CONSENT_TEXT : ascii(CONSENT_TEXT);
+                float consentY = 622;
+                for (String line : wrapText(consent, consentFont, 9, 487)) {
+                    write(document, canvas, 54, consentY, 9, line);
+                    consentY -= 12;
+                }
                 if ("TYPED".equals(method)) {
                     write(document, canvas, 70, 500, 24, signatureData);
                 } else {
@@ -628,7 +630,7 @@ public class ElectronicContractSigningService {
         canvas.beginText();
         canvas.setFont(font, size);
         canvas.newLineAtOffset(x, y);
-        canvas.showText(val.substring(0, Math.min(val.length(), 110)));
+        canvas.showText(val.substring(0, Math.min(val.length(), 160)));
         canvas.endText();
     }
 

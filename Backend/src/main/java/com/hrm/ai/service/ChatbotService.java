@@ -10,6 +10,7 @@ import com.hrm.ai.entity.ChatMessage;
 import com.hrm.ai.entity.FaqCache;
 import com.hrm.ai.repository.ChatMessageRepository;
 import com.hrm.ai.repository.FaqCacheRepository;
+import com.hrm.attendance.dto.AttendanceDaySummary;
 import com.hrm.attendance.entity.Attendance;
 import com.hrm.attendance.repository.AttendanceRepository;
 import com.hrm.chat.entity.ChatGroup;
@@ -27,8 +28,10 @@ import com.hrm.common.payroll.repository.PayrollReportRepository;
 import com.hrm.common.repository.DepartmentRepository;
 import com.hrm.common.repository.SystemSettingRepository;
 import com.hrm.common.repository.UserRepository;
+import com.hrm.recruitment.entity.ApplicationStatus;
 import com.hrm.recruitment.entity.JobRequisition;
 import com.hrm.recruitment.entity.JobRequisitionStatus;
+import com.hrm.recruitment.repository.ApplicationRepository;
 import com.hrm.recruitment.repository.JobRequisitionRepository;
 import com.hrm.request.entity.EmployeeRequest;
 import com.hrm.request.entity.RequestStatus;
@@ -106,6 +109,7 @@ public class ChatbotService {
     private final TechMilestoneTaskRepository taskRepository;
     private final TechProjectStaffingRequestRepository staffingRequestRepository;
     private final JobRequisitionRepository jobRequisitionRepository;
+    private final ApplicationRepository applicationRepository;
     private final ObjectMapper objectMapper;
 
     @Transactional(readOnly = true)
@@ -511,7 +515,7 @@ public class ChatbotService {
         // Tool 2: Trạng thái báo cáo lương phòng ban
         ObjectNode func2 = funcDecls.addObject();
         func2.put("name", "check_payroll_status");
-        func2.put("description", "Kiểm tra trạng thái báo cáo lương cấp phòng ban theo tháng và năm.");
+        func2.put("description", "Kiểm tra trạng thái báo cáo lương cấp phòng ban theo tháng và năm. CEO/ADMIN xem được mọi phòng: truyền departmentName để hỏi một phòng, bỏ trống để xem tất cả.");
         ObjectNode params2 = func2.putObject("parameters");
         params2.put("type", "OBJECT");
         ObjectNode props2 = params2.putObject("properties");
@@ -521,6 +525,7 @@ public class ChatbotService {
         ObjectNode yearProp = props2.putObject("year");
         yearProp.put("type", "INTEGER");
         yearProp.put("description", "Năm cần tra cứu (VD: 2026)");
+        props2.putObject("departmentName").put("type", "STRING").put("description", "Tên phòng ban (chỉ dùng khi hỏi phòng khác phòng của mình)");
         params2.putArray("required").add("month").add("year");
 
         // Tool 3: Danh sách phòng ban
@@ -559,14 +564,14 @@ public class ChatbotService {
         if (isMgr) {
             ObjectNode funcDeptAtt = funcDecls.addObject();
             funcDeptAtt.put("name", "get_department_attendance_summary");
-            funcDeptAtt.put("description", "Tra cứu tình hình chấm công hôm nay của phòng ban (số người đi làm, đi muộn, vắng mặt, số ngoại lệ chấm công chờ duyệt).");
+            funcDeptAtt.put("description", "Tra cứu tình hình chấm công hôm nay của phòng ban hoặc toàn công ty với CEO/ADMIN (số người đi làm, đi muộn, nghỉ phép, vắng mặt, số ngoại lệ chấm công chờ duyệt).");
             ObjectNode paramsDA = funcDeptAtt.putObject("parameters");
             paramsDA.put("type", "OBJECT");
             paramsDA.putObject("properties");
 
             ObjectNode funcStaffRec = funcDecls.addObject();
             funcStaffRec.put("name", "get_staffing_and_recruitment_status");
-            funcStaffRec.put("description", "Tra cứu số lượng phiếu xin cấp nhân sự dự án đang chờ duyệt và tình trạng yêu cầu tuyển dụng của phòng ban / công ty.");
+            funcStaffRec.put("description", "Tra cứu tuyển dụng của phòng ban / công ty: số ỨNG VIÊN theo từng giai đoạn (chờ duyệt CV, phỏng vấn, offer), số yêu cầu tuyển dụng và phiếu xin cấp nhân sự dự án đang chờ duyệt.");
             ObjectNode paramsSR = funcStaffRec.putObject("parameters");
             paramsSR.put("type", "OBJECT");
             paramsSR.putObject("properties");
@@ -681,11 +686,8 @@ public class ChatbotService {
                     if (part.has("functionCall")) {
                         functionCalls.add(part.get("functionCall"));
                     } else if (part.has("text") && !part.path("thought").asBoolean(false)) {
-                        String t = part.get("text").asText("").trim();
-                        if (!t.isEmpty()) {
-                            if (!textAccum.isEmpty()) textAccum.append("\n");
-                            textAccum.append(t);
-                        }
+                        // Các part là những mảnh liền nhau của cùng câu trả lời, chèn xuống dòng sẽ cắt đôi từ.
+                        textAccum.append(part.get("text").asText(""));
                     }
                 }
 
@@ -717,7 +719,7 @@ public class ChatbotService {
                     continue;
                 }
 
-                if (!textAccum.isEmpty()) {
+                if (!textAccum.toString().isBlank()) {
                     return AiReplyResult.gemini(textAccum.toString().trim());
                 }
                 break;
@@ -742,6 +744,34 @@ public class ChatbotService {
     }
 
     // ─── 6. THỰC THI FUNCTION CỤC BỘ (BẢO MẬT RBAC + B-10) ──────────────────
+
+    /** Số ứng viên theo giai đoạn; Nhân sự và CEO/ADMIN xem toàn công ty, phòng khác chỉ xem tin tuyển của mình. */
+    private void putCandidateCounts(ObjectNode result, User user) {
+        Department dept = user.getDepartmentId() != null
+                ? departmentRepository.findById(user.getDepartmentId()).orElse(null) : null;
+        boolean companyWide = user.getRole() == Role.CEO || user.getRole() == Role.ADMIN
+                || (dept != null && dept.getTenPhong() != null && dept.getTenPhong().toLowerCase().contains("nhân sự"));
+        if (!companyWide && user.getDepartmentId() == null) return;
+        java.util.function.ToLongFunction<ApplicationStatus> count = status -> companyWide
+                ? applicationRepository.countByApprovalStatus(status)
+                : applicationRepository.countByApprovalStatusAndJobPosting_DepartmentId(status, user.getDepartmentId());
+
+        long cv = count.applyAsLong(ApplicationStatus.PENDING_HR_CV_REVIEW)
+                + count.applyAsLong(ApplicationStatus.PENDING_TECH_CV_REVIEW);
+        long interview = count.applyAsLong(ApplicationStatus.PENDING_INTERVIEW_1)
+                + count.applyAsLong(ApplicationStatus.PENDING_INTERVIEW_2);
+        long offer = count.applyAsLong(ApplicationStatus.PENDING_HR_OFFER)
+                + count.applyAsLong(ApplicationStatus.PENDING_OFFER_APPROVAL)
+                + count.applyAsLong(ApplicationStatus.OFFER_INTERNALLY_APPROVED);
+        ObjectNode node = result.putObject("candidates");
+        node.put("scope", companyWide ? "Toàn công ty" : "Tin tuyển dụng của phòng");
+        node.put("waitingCvReview", cv);
+        node.put("waitingInterview", interview);
+        node.put("waitingOffer", offer);
+        node.put("totalInProgress", cv + interview + offer);
+        node.put("offerSentWaitingReply", count.applyAsLong(ApplicationStatus.OFFER_SENT));
+        node.put("note", "Hỏi 'ứng viên đang chờ duyệt' thì trả lời theo các số này, không dùng số yêu cầu tuyển dụng.");
+    }
 
     private JsonNode executeFunction(String functionName, JsonNode args, User user, AiAssistantMode mode, ChatGroup group) {
         ObjectNode result = objectMapper.createObjectNode();
@@ -785,18 +815,44 @@ public class ChatbotService {
                     YearMonth now = YearMonth.now(VN_ZONE);
                     int month = (args != null && args.has("month")) ? args.get("month").asInt(now.getMonthValue()) : now.getMonthValue();
                     int year = (args != null && args.has("year")) ? args.get("year").asInt(now.getYear()) : now.getYear();
-                    if (user.getDepartmentId() == null) {
+                    boolean companyWide = user.getRole() == Role.CEO || user.getRole() == Role.ADMIN;
+                    String askedDept = args != null ? args.path("departmentName").asText("").trim() : "";
+                    Department target = askedDept.isEmpty() ? null
+                            : departmentRepository.findFirstByTenPhongContainingIgnoreCase(askedDept).orElse(null);
+                    if (!askedDept.isEmpty() && target == null) {
+                        result.put("status", "error");
+                        result.put("message", "Không tìm thấy phòng ban phù hợp với từ khóa: " + askedDept);
+                        return result;
+                    }
+                    if (target != null && !companyWide && !target.getId().equals(user.getDepartmentId())) {
+                        result.put("status", "access_denied");
+                        result.put("message", "Người dùng không có quyền xem báo cáo lương của phòng ban này.");
+                        return result;
+                    }
+                    if (companyWide && target == null) {
+                        result.put("status", "success");
+                        result.put("month", month);
+                        result.put("year", year);
+                        fallbackService.appendCompanyPayrollStatus(result.putArray("departments"), month, year);
+                        return result;
+                    }
+                    Long payrollDeptId = target != null ? target.getId() : user.getDepartmentId();
+                    if (payrollDeptId == null) {
                         result.put("status", "error");
                         result.put("message", "Tài khoản chưa gắn phòng ban cụ thể.");
                         return result;
                     }
+                    if (target != null) result.put("departmentName", target.getTenPhong());
                     List<PayrollReport> reports = payrollReportRepository
-                            .findByDepartmentIdAndMonthAndYearAndReportLevel(user.getDepartmentId(), month, year, "DEPARTMENT");
+                            .findByDepartmentIdAndMonthAndYearAndReportLevel(payrollDeptId, month, year, "DEPARTMENT");
                     PayrollReport report = reports.isEmpty() ? null : reports.get(0);
                     result.put("status", "success");
                     result.put("month", month);
                     result.put("year", year);
                     result.put("reportStatus", report == null ? "Chưa có báo cáo nào được tạo" : report.getStatus());
+                    if (report != null) {
+                        result.put("reportStatusVi", HrmAiFallbackService.translatePayrollStatus(report.getStatus()));
+                    }
                 }
                 case "get_all_departments" -> {
                     List<Department> depts = departmentRepository.findAll();
@@ -944,19 +1000,18 @@ public class ChatbotService {
                     LocalDate today = LocalDate.now(VN_ZONE);
                     result.put("status", "success");
                     result.put("date", today.toString());
+                    AttendanceDaySummary att = fallbackService.summarizeAttendance(user.getDepartmentId(), today);
+                    result.put("scope", user.getDepartmentId() != null ? "Phòng ban của người hỏi" : "Toàn công ty");
+                    result.put("isWorkingDay", att.workingDay());
+                    result.put("totalEmployees", att.totalEmployees());
+                    result.put("presentOrLateCount", att.presentOrLate());
+                    result.put("onTimeCount", att.present());
+                    result.put("lateCount", att.late());
+                    result.put("onLeaveCount", att.onLeave());
+                    result.put("absentCount", att.absent());
+                    result.put("note", att.note());
                     if (user.getDepartmentId() != null) {
-                        result.put("totalEmployees", userRepository.countByDepartmentIdAndActiveTrue(user.getDepartmentId()));
-                        result.put("presentOrLateCount", attendanceRepository.countByDepartmentIdAndDateAndPresentOrLate(user.getDepartmentId(), today));
-                        result.put("lateCount", attendanceRepository.countByDepartmentIdAndDateAndStatus(user.getDepartmentId(), today, "LATE"));
-                        result.put("absentCount", attendanceRepository.countByDepartmentIdAndDateAndStatus(user.getDepartmentId(), today, "ABSENT"));
                         result.put("pendingExceptionsCount", attendanceRepository.countByExceptionStatusAndDepartmentId("PENDING", user.getDepartmentId()));
-                    } else {
-                        result.put("totalEmployees", userRepository.countByActive(true));
-                        result.put("presentOrLateCount", attendanceRepository.countByDateAndStatus(today, "PRESENT")
-                                + attendanceRepository.countByDateAndStatus(today, "LATE"));
-                        result.put("lateCount", attendanceRepository.countByDateAndStatus(today, "LATE"));
-                        result.put("absentCount", attendanceRepository.countByDateAndStatus(today, "ABSENT"));
-                        result.put("pendingExceptionsCount", 0);
                     }
                 }
                 case "get_department_pending_requests" -> {
@@ -1008,6 +1063,7 @@ public class ChatbotService {
                     result.put("totalRequisitions", reqs.size());
                     result.put("pendingRequisitions", reqs.stream().filter(r -> r.getStatus() == JobRequisitionStatus.PENDING_APPROVAL).count());
                     result.put("approvedRequisitions", reqs.stream().filter(r -> r.getStatus() == JobRequisitionStatus.APPROVED).count());
+                    putCandidateCounts(result, user);
                 }
                 case "get_project_group_overview" -> {
                     if (group == null || group.getTechProjectId() == null) {

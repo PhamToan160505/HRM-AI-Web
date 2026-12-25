@@ -19,6 +19,15 @@ public interface AttendanceRepository extends JpaRepository<Attendance, Long> {
     boolean existsByEmployeeIdAndDateBetweenAndExceptionStatus(Long employeeId, LocalDate startDate, LocalDate endDate, String exceptionStatus);
     
     long countByDateAndStatus(LocalDate date, String status);
+
+    @org.springframework.data.jpa.repository.Query("SELECT a FROM Attendance a JOIN com.hrm.common.entity.User u ON a.employeeId = u.id WHERE a.date = :date AND u.active = true AND u.role IN :roles")
+    List<Attendance> findActiveStaffByDate(@org.springframework.data.repository.query.Param("date") LocalDate date, @org.springframework.data.repository.query.Param("roles") Collection<com.hrm.common.entity.Role> roles);
+
+    @org.springframework.data.jpa.repository.Query("SELECT a FROM Attendance a JOIN com.hrm.common.entity.User u ON a.employeeId = u.id WHERE a.date = :date AND u.active = true AND u.departmentId = :departmentId")
+    List<Attendance> findActiveStaffByDepartmentIdAndDate(@org.springframework.data.repository.query.Param("departmentId") Long departmentId, @org.springframework.data.repository.query.Param("date") LocalDate date);
+
+    @org.springframework.data.jpa.repository.Query("SELECT COUNT(h) FROM Holiday h WHERE h.ngayLe = :date")
+    long countHolidays(@org.springframework.data.repository.query.Param("date") LocalDate date);
     
     @org.springframework.data.jpa.repository.Query("SELECT COUNT(a) FROM Attendance a JOIN com.hrm.common.entity.User u ON a.employeeId = u.id WHERE a.exceptionStatus = :status AND u.departmentId = :departmentId")
     long countByExceptionStatusAndDepartmentId(@org.springframework.data.repository.query.Param("status") String status, @org.springframework.data.repository.query.Param("departmentId") Long departmentId);

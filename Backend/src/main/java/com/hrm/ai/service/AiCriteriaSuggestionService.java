@@ -46,6 +46,11 @@ public class AiCriteriaSuggestionService {
                 - Chỉ trả về một JSON object, không markdown, không giải thích ngoài JSON.
                 - Schema: {"criteria":[{"name":"...","type":"MUST|NICE","weight":20,
                   "synonyms":["..."],"evidenceExpected":"..."}]}.
+                - name phải ngắn gọn, 1 đến 5 từ, là đúng kỹ năng/nghiệp vụ cần tìm trong CV
+                  (ví dụ "Spring Boot", "REST API", "Kế toán thuế"); không viết thành câu như
+                  "Kinh nghiệm làm việc với...", mỗi tiêu chí chỉ nói về một kỹ năng/nghiệp vụ.
+                - synonyms gồm 3 đến 8 từ khóa ứng viên thường ghi trong CV, có cả tiếng Việt lẫn
+                  tiếng Anh và tên viết tắt; không dùng từ chung chung như "kinh nghiệm", "dự án".
                 - Tổng weight phải bằng 100; mỗi weight là số nguyên dương.
                 - MUST chỉ dùng cho yêu cầu thật sự bắt buộc. NICE dùng cho lợi thế.
                 - evidenceExpected phải mô tả bằng chứng cụ thể có thể tìm trong CV như dự án,

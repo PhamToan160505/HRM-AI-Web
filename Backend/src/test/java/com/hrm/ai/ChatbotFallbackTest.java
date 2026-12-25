@@ -83,6 +83,7 @@ class ChatbotFallbackTest {
     @Mock private ChatGroupMemberRepository chatGroupMemberRepository;
     @Mock private GroupMessageRepository groupMessageRepository;
     @Mock private AttendanceRepository attendanceRepository;
+    @Mock private com.hrm.recruitment.repository.ApplicationRepository applicationRepository;
     @Mock private EmployeeRequestRepository employeeRequestRepository;
     @Mock private TechProjectRepository techProjectRepository;
     @Mock private TechProjectMemberRepository techProjectMemberRepository;
@@ -141,6 +142,7 @@ class ChatbotFallbackTest {
                 taskRepository,
                 staffingRequestRepository,
                 jobRequisitionRepository,
+                applicationRepository,
                 mapper
         );
     }

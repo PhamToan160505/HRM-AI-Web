@@ -1,5 +1,6 @@
 package com.hrm.telegram;
 
+import com.hrm.attendance.dto.AttendanceDaySummary;
 import com.hrm.attendance.repository.AttendanceRepository;
 import com.hrm.common.entity.Role;
 import com.hrm.common.payroll.repository.PayrollRepository;
@@ -46,12 +47,18 @@ public class TelegramHrmDataService {
             Role.NHAN_VIEN, Role.TRUONG_PHONG, Role.GIAM_DOC_PHONG_BAN, Role.CEO
     );
 
+    private AttendanceDaySummary attendanceOf(LocalDate date) {
+        return AttendanceDaySummary.of(date, attendanceRepository.countHolidays(date) > 0,
+                userRepository.countByActiveAndRoleIn(true, EMPLOYEE_ROLES),
+                attendanceRepository.findActiveStaffByDate(date, EMPLOYEE_ROLES));
+    }
+
     public String getEmployeeSummary() {
         try {
             long total    = userRepository.countByRoleIn(EMPLOYEE_ROLES);
             long active   = userRepository.countByActiveAndRoleIn(true, EMPLOYEE_ROLES);
             long inactive = total - active;
-            List<Object[]> deptDist = userRepository.getDepartmentDistributionRaw();
+            List<Object[]> deptDist = userRepository.getActiveDepartmentHeadcounts();
 
             StringBuilder sb = new StringBuilder();
             sb.append("\uD83D\uDC65 TỔNG QUAN NHÂN SỰ\n");
@@ -79,27 +86,19 @@ public class TelegramHrmDataService {
     public String getTodayAttendance() {
         try {
             LocalDate today = LocalDate.now();
-            long present = attendanceRepository.countByDateAndStatus(today, "PRESENT");
-            long late    = attendanceRepository.countByDateAndStatus(today, "LATE");
-            long absent  = attendanceRepository.countByDateAndStatus(today, "ABSENT");
-            long onLeave = attendanceRepository.countByDateAndStatus(today, "ON_LEAVE");
-            long totalActive = userRepository.countByActiveAndRoleIn(true, EMPLOYEE_ROLES);
+            AttendanceDaySummary att = attendanceOf(today);
 
             StringBuilder sb = new StringBuilder();
             sb.append("\uD83D\uDCC5 CHẤM CÔNG HÔM NAY\n");
             sb.append("Ngày: ").append(today.format(DATE_FMT)).append("\n");
             sb.append("━━━━━━━━━━━━━━━━━━━━━━\n");
-            sb.append(String.format("✅ Có mặt đúng giờ: %d người\n", present));
-            sb.append(String.format("⏰ Đi muộn: %d người\n", late));
-            sb.append(String.format("❌ Vắng mặt: %d người\n", absent));
-            sb.append(String.format("🏖️ Nghỉ phép: %d người\n", onLeave));
-            sb.append(String.format("👥 Tổng nhân viên: %d người\n", totalActive));
-
-            long checked = present + late + absent + onLeave;
-            long notChecked = Math.max(0, totalActive - checked);
-            if (notChecked > 0) {
-                sb.append(String.format("❓ Chưa chấm công: %d người\n", notChecked));
-            }
+            sb.append(String.format("👥 Tổng nhân viên: %d người\n", att.totalEmployees()));
+            sb.append(String.format("✅ Có mặt đúng giờ: %d người\n", att.present()));
+            sb.append(String.format("⏰ Đi muộn: %d người\n", att.late()));
+            sb.append(String.format("🏖️ Nghỉ phép/WFH đã duyệt: %d người\n", att.onLeave()));
+            sb.append(att.workingDay()
+                    ? String.format("❌ Vắng (chưa chấm công, không có đơn): %d người\n", att.absent())
+                    : "📆 Hôm nay là ngày nghỉ nên không tính vắng mặt\n");
             sb.append("\n🕐 Cập nhật: ").append(LocalDate.now().format(DATE_FMT));
             return sb.toString();
         } catch (Exception e) {
@@ -176,7 +175,8 @@ public class TelegramHrmDataService {
     public String getPendingRequestsSummary() {
         try {
             var allRequests = employeeRequestRepository.findAll();
-            long pendingCount  = allRequests.stream().filter(r -> r.getStatus() == RequestStatus.PENDING).count();
+            long pendingCount  = allRequests.stream().filter(r -> r.getStatus() == RequestStatus.PENDING
+                    || r.getStatus() == RequestStatus.FORWARDED).count();
             long approvedToday = allRequests.stream()
                     .filter(r -> r.getStatus() == RequestStatus.APPROVED
                             && r.getCreatedAt() != null
@@ -216,9 +216,9 @@ public class TelegramHrmDataService {
 
         try {
             LocalDate today = LocalDate.now();
-            long present = attendanceRepository.countByDateAndStatus(today, "PRESENT");
-            long late    = attendanceRepository.countByDateAndStatus(today, "LATE");
-            sb.append(String.format("\uD83D\uDCC5 Hôm nay: %d đúng giờ, %d đi muộn\n", present, late));
+            AttendanceDaySummary att = attendanceOf(today);
+            sb.append(String.format("\uD83D\uDCC5 Hôm nay: %d đúng giờ, %d đi muộn, %d nghỉ phép, %d vắng\n",
+                    att.present(), att.late(), att.onLeave(), att.absent()));
         } catch (Exception ignored) {}
 
         try {
@@ -230,7 +230,8 @@ public class TelegramHrmDataService {
 
         try {
             var allReqs = employeeRequestRepository.findAll();
-            long pending = allReqs.stream().filter(r -> r.getStatus() == RequestStatus.PENDING).count();
+            long pending = allReqs.stream().filter(r -> r.getStatus() == RequestStatus.PENDING
+                    || r.getStatus() == RequestStatus.FORWARDED).count();
             if (pending > 0) {
                 sb.append(String.format("⏳ Yêu cầu chờ duyệt: %d\n", pending));
             }

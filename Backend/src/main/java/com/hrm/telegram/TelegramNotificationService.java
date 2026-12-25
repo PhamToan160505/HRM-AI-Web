@@ -1,5 +1,6 @@
 package com.hrm.telegram;
 
+import com.hrm.attendance.dto.AttendanceDaySummary;
 import com.hrm.attendance.repository.AttendanceRepository;
 import com.hrm.common.entity.Role;
 import com.hrm.common.payroll.repository.PayrollRepository;
@@ -75,16 +76,17 @@ public class TelegramNotificationService {
             long totalEmp  = userRepository.countByRoleIn(EMPLOYEE_ROLES);
             long activeEmp = userRepository.countByActiveAndRoleIn(true, EMPLOYEE_ROLES);
 
-            long presentYesterday = attendanceRepository.countByDateAndStatus(yesterday, "PRESENT");
-            long lateYesterday    = attendanceRepository.countByDateAndStatus(yesterday, "LATE");
-            long absentYesterday  = attendanceRepository.countByDateAndStatus(yesterday, "ABSENT");
+            AttendanceDaySummary att = AttendanceDaySummary.of(yesterday,
+                    attendanceRepository.countHolidays(yesterday) > 0, activeEmp,
+                    attendanceRepository.findActiveStaffByDate(yesterday, EMPLOYEE_ROLES));
 
             long openJobs   = jobPostingRepository.countByStatus(JobPostingStatus.OPEN);
             long pendingCv  = applicationRepository.countByApprovalStatus(ApplicationStatus.PENDING_HR_CV_REVIEW)
                             + applicationRepository.countByApprovalStatus(ApplicationStatus.PENDING_TECH_CV_REVIEW);
 
             long pendingRequests = employeeRequestRepository.findAll().stream()
-                    .filter(r -> r.getStatus() == RequestStatus.PENDING).count();
+                    .filter(r -> r.getStatus() == RequestStatus.PENDING
+                            || r.getStatus() == RequestStatus.FORWARDED).count();
 
             StringBuilder sb = new StringBuilder();
             sb.append("☀️ BÁO CÁO SÁNG - ").append(today.format(DATE_FMT)).append("\n");
@@ -95,9 +97,11 @@ public class TelegramNotificationService {
             sb.append("Đang làm việc: ").append(activeEmp).append(" người\n\n");
 
             sb.append("📅 CHẤM CÔNG HÔM QUA (").append(yesterday.format(DATE_FMT)).append(")\n");
-            sb.append("✅ Đúng giờ: ").append(presentYesterday).append(" người\n");
-            sb.append("⏰ Đi muộn: ").append(lateYesterday).append(" người\n");
-            sb.append("❌ Vắng mặt: ").append(absentYesterday).append(" người\n\n");
+            sb.append("✅ Đúng giờ: ").append(att.present()).append(" người\n");
+            sb.append("⏰ Đi muộn: ").append(att.late()).append(" người\n");
+            sb.append("🏖️ Nghỉ phép/WFH đã duyệt: ").append(att.onLeave()).append(" người\n");
+            sb.append(att.workingDay() ? "❌ Vắng mặt: " + att.absent() + " người\n\n"
+                    : "📆 Hôm qua là ngày nghỉ, không tính vắng mặt\n\n");
 
             sb.append("📋 TUYỂN DỤNG\n");
             sb.append("Vị trí đang tuyển: ").append(openJobs).append(" vị trí\n");
@@ -227,7 +231,7 @@ public class TelegramNotificationService {
             if (payrolls.isEmpty()) return;
 
             long notApproved = payrolls.stream()
-                    .filter(p -> !"APPROVED".equals(p.getStatus())).count();
+                    .filter(p -> !List.of("APPROVED", "APPROVED_BY_CEO", "PAID").contains(p.getStatus())).count();
             if (notApproved == 0) return;
 
             double totalNet = payrolls.stream()
@@ -346,6 +350,10 @@ public class TelegramNotificationService {
     // ── Helper ────────────────────────────────────────────────────────────────
 
     private void sendToGroup(String chatId, String text) {
+        if (!properties.isEnabled()) {
+            log.debug("[TelegramNotify] Bot đang tắt (TELEGRAM_ENABLED=false), bỏ qua gửi tới chatId={}", chatId);
+            return;
+        }
         try {
             SendMessage msg = SendMessage.builder()
                     .chatId(chatId)

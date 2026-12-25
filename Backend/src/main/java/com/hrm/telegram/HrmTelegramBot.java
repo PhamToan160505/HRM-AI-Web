@@ -40,6 +40,7 @@ public class HrmTelegramBot extends TelegramLongPollingBot {
     }
 
     // ─── Lệnh nhanh (slash commands) ─────────────────────────────────────
+    private static final int MAX_MESSAGE_LENGTH = 4000;
     private static final String CMD_HELP        = "/help";
     private static final String CMD_NHANVIEN    = "/nhanvien";
     private static final String CMD_CHAMCONG    = "/chamcong";
@@ -205,6 +206,18 @@ public class HrmTelegramBot extends TelegramLongPollingBot {
     }
 
     private void sendReply(String chatId, String text, Integer replyToMessageId) {
+        // Telegram từ chối tin nhắn dài hơn 4096 ký tự nên phải chia nhỏ.
+        String rest = text;
+        while (rest.length() > MAX_MESSAGE_LENGTH) {
+            int cut = rest.lastIndexOf('\n', MAX_MESSAGE_LENGTH);
+            if (cut <= 0) cut = MAX_MESSAGE_LENGTH;
+            sendPart(chatId, rest.substring(0, cut), replyToMessageId);
+            rest = rest.substring(cut).stripLeading();
+        }
+        if (!rest.isBlank()) sendPart(chatId, rest, replyToMessageId);
+    }
+
+    private void sendPart(String chatId, String text, Integer replyToMessageId) {
         log.info("Sending reply to chatId={}: {}", chatId, text.substring(0, Math.min(50, text.length())));
         SendMessage msg = SendMessage.builder()
                 .chatId(chatId)

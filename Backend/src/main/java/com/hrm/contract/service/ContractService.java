@@ -142,7 +142,9 @@ public class ContractService {
         ObjectNode job = data.putObject("job");
         job.put("title", text(source.get("job_title")));
         job.put("department", text(source.get("department_name")));
-        job.put("workLocation", offerDetails.at("/job/workLocation").asText(""));
+        // Offer lưu địa điểm ở "workplace"; giữ "workLocation" cho dữ liệu cũ.
+        job.put("workLocation", offerDetails.at("/job/workplace")
+                .asText(offerDetails.at("/job/workLocation").asText("")));
         job.put("contractType", offerDetails.at("/job/contractType").asText("FIXED_TERM"));
         if (offerDetails.at("/job/contractDurationMonths").isNumber()) {
             job.put("contractDurationMonths", offerDetails.at("/job/contractDurationMonths").asInt());
@@ -150,7 +152,7 @@ public class ContractService {
 
         ObjectNode employment = data.putObject("employment");
         employment.put("startDate", text(source.get("expected_start_date")));
-        employment.put("endDate", "");
+        employment.put("endDate", fixedTermEndDate(source.get("expected_start_date"), job));
         employment.put("probationMonths", ((Number) source.get("probation_months")).intValue());
         employment.put("probationSalaryRate", ((Number) source.get("probation_salary_rate")).doubleValue());
 
@@ -529,8 +531,8 @@ public class ContractService {
                 esc(d.at("/employer/representativeTitle").asText("")),
                 esc(d.at("/employee/fullName").asText("")), esc(d.at("/employee/identityNumber").asText("")),
                 esc(d.at("/employee/address").asText("")), esc(d.at("/job/title").asText("")),
-                esc(d.at("/job/department").asText("")), esc(d.at("/job/contractType").asText("")),
-                esc(d.at("/employment/startDate").asText("")), esc(d.at("/employment/endDate").asText("Không xác định")),
+                esc(d.at("/job/department").asText("")), esc(contractTypeLabel(d.at("/job/contractType").asText(""))),
+                esc(dateLabel(d.at("/employment/startDate").asText(""))), esc(dateLabel(d.at("/employment/endDate").asText(""))),
                 esc(d.at("/job/workLocation").asText("")), formatMoney(d.at("/compensation/baseSalary")), body,
                 esc(d.at("/employer/representativeName").asText("")), esc(d.at("/employee/fullName").asText("")));
     }
@@ -685,7 +687,28 @@ public class ContractService {
     }
 
     private String trim(String value) { return value == null || value.isBlank() ? null : value.trim(); }
-    private String esc(String value) { return HtmlUtils.htmlEscape(value == null ? "" : value); }
+    /** Chỉ escape ký tự HTML đặc biệt; giữ nguyên tiếng Việt vì tài liệu dùng UTF-8. */
+    private String esc(String value) { return HtmlUtils.htmlEscape(value == null ? "" : value, "UTF-8"); }
+
+    private String fixedTermEndDate(Object startDate, ObjectNode job) {
+        int months = job.path("contractDurationMonths").asInt(0);
+        if (startDate == null || months <= 0 || !"FIXED_TERM".equals(job.path("contractType").asText())) return "";
+        return LocalDate.parse(text(startDate)).plusMonths(months).minusDays(1).toString();
+    }
+
+    private String contractTypeLabel(String type) {
+        return switch (type) {
+            case "FIXED_TERM" -> "Xác định thời hạn";
+            case "INDEFINITE" -> "Không xác định thời hạn";
+            default -> type;
+        };
+    }
+
+    private String dateLabel(String value) {
+        if (value == null || value.isBlank()) return "không xác định";
+        try { return LocalDate.parse(value).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")); }
+        catch (java.time.format.DateTimeParseException exception) { return value; }
+    }
     private String text(Object value) { return value == null ? "" : String.valueOf(value); }
     private String nullableText(Object value) { return value == null ? null : String.valueOf(value); }
     private LocalDateTime asDateTime(Object value) { return value instanceof LocalDateTime dt ? dt : null; }

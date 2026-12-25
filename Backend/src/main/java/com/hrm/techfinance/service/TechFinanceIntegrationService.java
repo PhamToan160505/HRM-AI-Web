@@ -1048,6 +1048,11 @@ public class TechFinanceIntegrationService {
         if (!"FINANCE_APPROVED".equals(entity.getStatus())) {
             throw AppException.conflict("Chỉ có thể xác nhận chi trả cho yêu cầu đã được Tài chính duyệt chi (FINANCE_APPROVED).");
         }
+        // BUG-09: khoản gộp kỳ lương được chi cùng bảng lương — không chi riêng để tránh chi trùng/chi sót.
+        if ("NEXT_PAYROLL".equals(entity.getPayoutMethod())) {
+            throw AppException.conflict("Khoản hoàn ứng này đã chọn gộp kỳ lương " + entity.getPayoutPayrollMonth()
+                    + ". Hệ thống sẽ tự ghi nhận đã chi khi bảng lương kỳ đó được xác nhận chi trả.");
+        }
         String ref = req != null && req.getPaymentReference() != null ? req.getPaymentReference().trim() : "";
         if (ref.length() < 3) {
             throw AppException.badRequest("Vui lòng nhập Mã chứng từ / Mã giao dịch chi trả (ít nhất 3 ký tự).");
@@ -1084,6 +1089,37 @@ public class TechFinanceIntegrationService {
 
         broadcastSync("CERT_REIMB_DISBURSED", saved.getId());
         return mapCertReimb(saved);
+    }
+
+    /**
+     * BUG-09: gọi khi bảng lương một phòng được xác nhận chi trả (PAID) — các khoản hoàn ứng chứng chỉ
+     * "gộp kỳ lương" của nhân viên trong bảng lương đó được ghi nhận đã chi cùng mã chứng từ kỳ lương.
+     */
+    @Transactional
+    public int markPayrollBundledReimbursementsDisbursed(Collection<Long> employeeIds, YearMonth payrollMonth,
+                                                         String paymentReference, Long actorId) {
+        if (employeeIds == null || employeeIds.isEmpty() || payrollMonth == null) return 0;
+        Set<Long> ids = new HashSet<>(employeeIds);
+        List<TechCertReimbursement> items = certReimbursementRepository
+                .findByPayoutMethodAndPayoutPayrollMonthAndStatusIn("NEXT_PAYROLL", payrollMonth.toString(), List.of("FINANCE_APPROVED"))
+                .stream().filter(c -> ids.contains(c.getEmployeeId())).toList();
+        String ref = paymentReference != null && paymentReference.length() > 100 ? paymentReference.substring(0, 100) : paymentReference;
+        for (TechCertReimbursement c : items) {
+            c.setStatus("DISBURSED");
+            c.setPaymentReference(ref);
+            c.setDisbursedBy(actorId);
+            c.setDisbursedAt(nowVn());
+            c.setFinanceNote("Đã chi cùng kỳ lương " + payrollMonth + (c.getFinanceNote() != null ? " · " + c.getFinanceNote() : ""));
+            TechCertReimbursement saved = certReimbursementRepository.save(c);
+            completeRelatedHandoffTasks(
+                    CrossDeptTaskType.FINANCE_CERT_REIMBURSEMENT,
+                    "TECH_CERT_REIMBURSEMENT",
+                    saved.getId(),
+                    actorId,
+                    "Đã chi cùng kỳ lương " + payrollMonth + " (Mã CT: " + ref + ")");
+            broadcastSync("CERT_REIMB_DISBURSED", saved.getId());
+        }
+        return items.size();
     }
 
     // ─── INTERNAL HELPERS ─────────────────────────────────────────────────────

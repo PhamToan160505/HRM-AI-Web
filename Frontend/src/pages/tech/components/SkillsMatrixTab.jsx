@@ -29,6 +29,7 @@ import {
 } from 'recharts';
 import api from '../../../services/api';
 import { useToast } from '../../../components/common/Toast';
+import { useAuth } from '../../../context/AuthContext';
 import TechRadarChart from './TechRadarChart';
 import TechMentorshipPanel from './TechMentorshipPanel';
 import {
@@ -72,6 +73,7 @@ export default function SkillsMatrixTab({
   focusUserRequest = null,
   onFocusHandled,
 }) {
+  const { departmentId } = useAuth();
   const [pendingCertReimbs, setPendingCertReimbs] = useState([]);
   const [reviewingReimbId, setReviewingReimbId] = useState(null);
   const [rejectReimbTarget, setRejectReimbTarget] = useState(null);
@@ -403,7 +405,7 @@ export default function SkillsMatrixTab({
 
       {skillsSubTab === 'mentorship' ? (
         <TechMentorshipPanel
-          departmentId={focusUserRequest?.departmentId || 1}
+          departmentId={departmentId}
           isReadOnly={isReadOnly}
           onInspectEngineer={onInspectEngineer}
           initialEngineers={matrixData}

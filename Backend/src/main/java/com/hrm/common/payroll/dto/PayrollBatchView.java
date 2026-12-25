@@ -17,6 +17,10 @@ public record PayrollBatchView(
         Integer totalEmployees,
         Double totalGrossSalary,
         Double totalNetSalary,
+        /** Hoàn ứng chứng chỉ gộp kỳ lương (miễn thuế) của các nhân viên trong kỳ. */
+        Double totalReimbursement,
+        /** Tổng chi trả thực tế = tổng thực nhận + hoàn ứng gộp kỳ lương (khớp file chi lương). */
+        Double totalPayout,
         boolean hasDirector,
         String attendanceClosedByName,
         LocalDateTime attendanceClosedAt,

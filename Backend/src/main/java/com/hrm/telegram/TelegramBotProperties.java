@@ -23,6 +23,12 @@ import java.util.HashMap;
 @ConfigurationProperties(prefix = "app.telegram")
 public class TelegramBotProperties {
 
+    /**
+     * Bật/tắt bot (long polling + thông báo tự động). Mỗi bot token chỉ được chạy ở MỘT tiến trình:
+     * môi trường chạy thử / QC / máy thành viên khác đặt TELEGRAM_ENABLED=false.
+     */
+    private boolean enabled = true;
+
     /** Bot token từ BotFather */
     private String botToken;
 

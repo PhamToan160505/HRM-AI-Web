@@ -53,7 +53,7 @@ const SIMPLE_ACTIONS = {
     },
     DIRECTOR_CONFIRM: {
         title: 'Xác nhận bảng lương',
-        message: b => `Xác nhận bảng lương tháng ${b.month}/${b.year} của phòng ${b.departmentName} (${formatCurrencyVND(b.totalNetSalary)} thực nhận)?`,
+        message: b => `Xác nhận bảng lương tháng ${b.month}/${b.year} của phòng ${b.departmentName} (tổng chi trả ${formatCurrencyVND(b.totalPayout ?? b.totalNetSalary)})?`,
         call: b => api.post(`/api/payroll/director/batches/${b.id}/confirm`),
     },
     CHIEF_APPROVE: {
@@ -63,7 +63,7 @@ const SIMPLE_ACTIONS = {
     },
     CEO_APPROVE: {
         title: 'Chốt bảng lương',
-        message: b => `Chốt bảng lương tháng ${b.month}/${b.year} của phòng ${b.departmentName}: ${formatCurrencyVND(b.totalNetSalary)} thực nhận cho ${b.totalEmployees} nhân sự? Sau khi chốt, kế toán sẽ tiến hành chi trả.`,
+        message: b => `Chốt bảng lương tháng ${b.month}/${b.year} của phòng ${b.departmentName}: tổng chi trả ${formatCurrencyVND(b.totalPayout ?? b.totalNetSalary)} cho ${b.totalEmployees} nhân sự${b.totalReimbursement > 0 ? ` (gồm ${formatCurrencyVND(b.totalReimbursement)} hoàn ứng chứng chỉ)` : ''}? Sau khi chốt, kế toán sẽ tiến hành chi trả.`,
         call: b => api.post(`/api/payroll/ceo/batches/${b.id}/approve`),
     },
 };
@@ -317,7 +317,7 @@ export default function PayrollPage() {
     // Số liệu tổng hợp
     const closedCount = batches.filter(b => b.status !== 'OPEN' && b.status !== 'ATTENDANCE_REOPENED').length;
     const paidCount = batches.filter(b => b.status === 'PAID').length;
-    const totalNet = batches.reduce((s, b) => s + (b.totalNetSalary || 0), 0);
+    const totalNet = batches.reduce((s, b) => s + (b.totalPayout ?? b.totalNetSalary ?? 0), 0);
     const waitingOnMe = batches.filter(b => (b.actions || []).some(a => a !== 'VIEW_ITEMS' && a !== 'DOWNLOAD_BANK_FILE')).length;
 
     const title = access.accountant
@@ -413,7 +413,7 @@ export default function PayrollPage() {
                                 <div className="text-2xl font-bold text-emerald-600 mt-1">{paidCount}<span className="text-sm font-normal text-gray-400"> phòng</span></div>
                             </div>
                             <div className="bg-gradient-to-br from-blue-500 to-blue-600 p-4 rounded-xl shadow-md text-white">
-                                <div className="text-xs font-medium text-blue-100">Tổng thực nhận đã tính</div>
+                                <div className="text-xs font-medium text-blue-100">Tổng chi trả đã tính</div>
                                 <div className="text-xl font-bold mt-1 tabular-nums">{formatCurrencyVND(totalNet)}</div>
                             </div>
                         </div>
@@ -620,7 +620,7 @@ export default function PayrollPage() {
                                 const certSum = sum(p => p.certReimbursementAmount);
                                 const tiles = [
                                     { label: 'Tổng gross', value: sum(p => p.grossSalary) },
-                                    { label: 'Tổng thực nhận', value: sum(p => p.netSalary), highlight: true },
+                                    { label: certSum > 0 ? 'Tổng chi trả (lương + hoàn ứng)' : 'Tổng thực nhận', value: sum(p => p.totalPayoutAmount ?? p.netSalary), highlight: true },
                                     { label: 'Thuế TNCN', value: sum(p => p.thuTncn) },
                                     { label: 'Bảo hiểm NLĐ đóng', value: sum(p => (p.bhxhAmount || 0) + (p.bhytAmount || 0) + (p.bhtnAmount || 0)) },
                                     ...(certSum > 0
@@ -729,7 +729,8 @@ export default function PayrollPage() {
                         <div className="p-6 space-y-4">
                             <div className="bg-blue-50 border border-blue-100 rounded-lg p-3 text-sm text-blue-900">
                                 Phòng <strong>{payBatch.departmentName}</strong> · {payBatch.totalEmployees} nhân sự ·
-                                tổng chi <strong>{formatCurrencyVND(payBatch.totalNetSalary)}</strong>
+                                tổng chi <strong>{formatCurrencyVND(payBatch.totalPayout ?? payBatch.totalNetSalary)}</strong>
+                                {payBatch.totalReimbursement > 0 && <> (gồm {formatCurrencyVND(payBatch.totalReimbursement)} hoàn ứng chứng chỉ, sẽ tự ghi nhận đã chi)</>}
                             </div>
                             <p className="text-sm text-slate-600">
                                 Chỉ bấm xác nhận sau khi lệnh chuyển khoản đã được ngân hàng thực hiện.

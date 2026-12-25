@@ -1,10 +1,12 @@
 package com.hrm.ai.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.hrm.ai.dto.AiAssistantMode;
 import com.hrm.ai.dto.AiReplyResult;
 import com.hrm.ai.entity.FaqCache;
 import com.hrm.ai.repository.FaqCacheRepository;
+import com.hrm.attendance.dto.AttendanceDaySummary;
 import com.hrm.attendance.entity.Attendance;
 import com.hrm.attendance.repository.AttendanceRepository;
 import com.hrm.chat.entity.ChatGroup;
@@ -394,7 +396,16 @@ public class HrmAiFallbackService {
                 int month = toolResult.path("month").asInt(0);
                 int year = toolResult.path("year").asInt(0);
                 sb.append("**Trạng thái báo cáo lương");
+                if (toolResult.has("departmentName")) sb.append(" ").append(toolResult.path("departmentName").asText());
                 if (month > 0 && year > 0) sb.append(" tháng ").append(month).append("/").append(year);
+                if (toolResult.path("departments").isArray()) {
+                    sb.append(":**");
+                    for (JsonNode d : toolResult.path("departments")) {
+                        sb.append("\n- ").append(d.path("departmentName").asText()).append(": **")
+                                .append(d.path("reportStatusVi").asText()).append("**");
+                    }
+                    break;
+                }
                 sb.append(":** ").append(translatePayrollStatus(reportStatus));
             }
             case "get_all_departments" -> {
@@ -481,11 +492,12 @@ public class HrmAiFallbackService {
                 }
             }
             case "get_department_attendance_summary" -> {
-                sb.append("**Tình hình chấm công phòng ban (").append(toolResult.path("date").asText("")).append("):**\n");
+                sb.append("**Tình hình chấm công (").append(toolResult.path("date").asText("")).append("):**\n");
                 sb.append("- Có mặt / đi làm: **").append(toolResult.path("presentOrLateCount").asInt(0))
                         .append("/").append(toolResult.path("totalEmployees").asInt(0)).append(" nhân sự**\n");
                 sb.append("- Đi muộn: **").append(toolResult.path("lateCount").asInt(0))
-                        .append("** • Vắng/Nghỉ: **").append(toolResult.path("absentCount").asInt(0))
+                        .append("** • Nghỉ phép/WFH: **").append(toolResult.path("onLeaveCount").asInt(0))
+                        .append("** • Vắng: **").append(toolResult.path("absentCount").asInt(0))
                         .append("** • Ngoại lệ chờ duyệt: **").append(toolResult.path("pendingExceptionsCount").asInt(0)).append("**");
             }
             case "get_department_pending_requests" -> {
@@ -499,6 +511,13 @@ public class HrmAiFallbackService {
                 sb.append("- Yêu cầu tuyển dụng: Tổng **").append(toolResult.path("totalRequisitions").asInt(0))
                         .append("** (Chờ duyệt: **").append(toolResult.path("pendingRequisitions").asInt(0))
                         .append("**, Đã duyệt: **").append(toolResult.path("approvedRequisitions").asInt(0)).append("**)");
+                JsonNode candidates = toolResult.path("candidates");
+                if (candidates.isObject()) {
+                    sb.append("\n- Ứng viên đang xử lý: **").append(candidates.path("totalInProgress").asInt(0))
+                            .append("** (Chờ duyệt CV: **").append(candidates.path("waitingCvReview").asInt(0))
+                            .append("**, Phỏng vấn: **").append(candidates.path("waitingInterview").asInt(0))
+                            .append("**, Offer: **").append(candidates.path("waitingOffer").asInt(0)).append("**)");
+                }
             }
             default -> sb.append("Kết quả tra cứu từ hệ thống: ").append(toolResult.toString());
         }
@@ -766,26 +785,52 @@ public class HrmAiFallbackService {
         return sb.toString().trim();
     }
 
+    private static final List<Role> STAFF_ROLES = List.of(
+            Role.NHAN_VIEN, Role.TRUONG_PHONG, Role.GIAM_DOC_PHONG_BAN, Role.CEO);
+
+    /** departmentId = null: toàn công ty (không tính tài khoản quản trị hệ thống). */
+    AttendanceDaySummary summarizeAttendance(Long departmentId, LocalDate date) {
+        boolean holiday = attendanceRepository.countHolidays(date) > 0;
+        return departmentId == null
+                ? AttendanceDaySummary.of(date, holiday, userRepository.countByActiveAndRoleIn(true, STAFF_ROLES),
+                        attendanceRepository.findActiveStaffByDate(date, STAFF_ROLES))
+                : AttendanceDaySummary.of(date, holiday, userRepository.countByDepartmentIdAndActiveTrue(departmentId),
+                        attendanceRepository.findActiveStaffByDepartmentIdAndDate(departmentId, date));
+    }
+
+    private String absenceText(AttendanceDaySummary att) {
+        return "Nghỉ phép/WFH: **" + att.onLeave() + "** • "
+                + (att.workingDay() ? "Vắng: **" + att.absent() + "**" : "Ngày nghỉ, không tính vắng");
+    }
+
+    void appendCompanyPayrollStatus(ArrayNode target, int month, int year) {
+        Map<Long, PayrollReport> byDepartment = new HashMap<>();
+        for (PayrollReport report : payrollReportRepository.findByMonthAndYearAndReportLevel(month, year, "DEPARTMENT")) {
+            byDepartment.putIfAbsent(report.getDepartmentId(), report);
+        }
+        for (Department dept : departmentRepository.findAll()) {
+            PayrollReport report = byDepartment.get(dept.getId());
+            target.addObject().put("departmentName", dept.getTenPhong())
+                    .put("reportStatusVi", translatePayrollStatus(report == null ? null : report.getStatus()));
+        }
+    }
+
     private String buildDepartmentAttendanceAnswer(User user) {
         LocalDate today = LocalDate.now(VN_ZONE);
         if (user.getDepartmentId() == null) {
-            long present = attendanceRepository.countByDateAndStatus(today, "PRESENT");
-            long late = attendanceRepository.countByDateAndStatus(today, "LATE");
-            long absent = attendanceRepository.countByDateAndStatus(today, "ABSENT");
+            AttendanceDaySummary att = summarizeAttendance(null, today);
             return "**Chấm công toàn công ty ngày " + today.format(DATE_FMT) + ":**\n"
-                    + "- Đúng giờ: **" + present + "** • Đi muộn: **" + late + "** • Nghỉ/Vắng: **" + absent + "**";
+                    + "- Nhân sự có mặt / đi làm: **" + att.presentOrLate() + "/" + att.totalEmployees() + " người**\n"
+                    + "- Đúng giờ: **" + att.present() + "** • Đi muộn: **" + att.late() + "** • " + absenceText(att);
         }
         Department dept = departmentRepository.findById(user.getDepartmentId()).orElse(null);
         String deptName = dept != null ? dept.getTenPhong() : ("Phòng ban #" + user.getDepartmentId());
-        long total = userRepository.countByDepartmentIdAndActiveTrue(user.getDepartmentId());
-        long presentOrLate = attendanceRepository.countByDepartmentIdAndDateAndPresentOrLate(user.getDepartmentId(), today);
-        long late = attendanceRepository.countByDepartmentIdAndDateAndStatus(user.getDepartmentId(), today, "LATE");
-        long absent = attendanceRepository.countByDepartmentIdAndDateAndStatus(user.getDepartmentId(), today, "ABSENT");
+        AttendanceDaySummary att = summarizeAttendance(user.getDepartmentId(), today);
         long pendingExceptions = attendanceRepository.countByExceptionStatusAndDepartmentId("PENDING", user.getDepartmentId());
 
         return "**Tình hình chấm công " + deptName + " ngày " + today.format(DATE_FMT) + ":**\n"
-                + "- Nhân sự có mặt / đi làm: **" + presentOrLate + "/" + total + " người**\n"
-                + "- Đi muộn: **" + late + "** • Nghỉ/Vắng: **" + absent + "**\n"
+                + "- Nhân sự có mặt / đi làm: **" + att.presentOrLate() + "/" + att.totalEmployees() + " người**\n"
+                + "- Đi muộn: **" + att.late() + "** • " + absenceText(att) + "\n"
                 + "- Giải trình chấm công ngoại lệ đang chờ duyệt: **" + pendingExceptions + "**";
     }
 
@@ -983,10 +1028,21 @@ public class HrmAiFallbackService {
     }
 
     private String buildPayrollStatusAnswer(User user, String normQuestion, AiAssistantMode mode) {
+        YearMonth ym = extractYearMonth(normQuestion);
+        if (user.getRole() == Role.CEO || user.getRole() == Role.ADMIN) {
+            ArrayNode departments = new com.fasterxml.jackson.databind.ObjectMapper().createArrayNode();
+            appendCompanyPayrollStatus(departments, ym.getMonthValue(), ym.getYear());
+            StringBuilder all = new StringBuilder("**Trạng thái báo cáo lương các phòng — Tháng ")
+                    .append(ym.getMonthValue()).append("/").append(ym.getYear()).append(":**");
+            for (JsonNode d : departments) {
+                all.append("\n- ").append(d.path("departmentName").asText()).append(": **")
+                        .append(d.path("reportStatusVi").asText()).append("**");
+            }
+            return all.toString();
+        }
         if (user.getDepartmentId() == null) {
             return "Tài khoản của bạn chưa gắn phòng ban cụ thể nên chưa thể tra cứu báo cáo lương cấp phòng ban.";
         }
-        YearMonth ym = extractYearMonth(normQuestion);
         Department dept = departmentRepository.findById(user.getDepartmentId()).orElse(null);
         String deptName = dept != null ? dept.getTenPhong() : ("Phòng ban #" + user.getDepartmentId());
 

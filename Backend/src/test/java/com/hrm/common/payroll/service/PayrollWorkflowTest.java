@@ -47,6 +47,9 @@ class PayrollWorkflowTest {
     @Mock private NotificationService notificationService;
     @Mock private PayrollReportRepository payrollReportRepository;
     @Mock private com.hrm.request.repository.EmployeeRequestRepository employeeRequestRepository;
+    @Mock private com.hrm.techfinance.repository.TechCertReimbursementRepository certReimbursementRepository;
+    @Mock private com.hrm.techfinance.service.TechFinanceIntegrationService techFinanceIntegrationService;
+    @Mock private org.springframework.beans.factory.ObjectProvider<com.hrm.techfinance.service.TechFinanceIntegrationService> techFinanceProvider;
 
     private PayrollService service;
 
@@ -63,7 +66,9 @@ class PayrollWorkflowTest {
         FinanceAccess financeAccess = new FinanceAccess(departmentRepository, userRepository);
         ReflectionTestUtils.setField(financeAccess, "financeDepartmentName", "Tài chính - Kế toán");
         service = new PayrollService(payrollRepository, holidayRepository, attendanceRepository, userRepository,
-                departmentRepository, notificationService, payrollReportRepository, financeAccess, employeeRequestRepository);
+                departmentRepository, notificationService, payrollReportRepository, financeAccess, employeeRequestRepository,
+                certReimbursementRepository, techFinanceProvider);
+        when(techFinanceProvider.getIfAvailable()).thenReturn(techFinanceIntegrationService);
         ReflectionTestUtils.setField(service, "overtimeWeekdayRate", 1.5);
         ReflectionTestUtils.setField(service, "overtimeWeekendRate", 2.0);
         ReflectionTestUtils.setField(service, "overtimeHolidayRate", 3.0);
@@ -341,6 +346,67 @@ class PayrollWorkflowTest {
 
         assertTrue(csv.contains("'=HYPERLINK"), csv);
         assertFalse(csv.contains(",=HYPERLINK"), csv);
+    }
+
+    private void bundledReimbursementFor(User employee, String yyyyMm, double amount) {
+        com.hrm.techfinance.entity.TechCertReimbursement c = new com.hrm.techfinance.entity.TechCertReimbursement();
+        c.setEmployeeId(employee.getId());
+        c.setApprovedAmountVnd(java.math.BigDecimal.valueOf(amount));
+        c.setStatus("FINANCE_APPROVED");
+        c.setPayoutMethod("NEXT_PAYROLL");
+        c.setPayoutPayrollMonth(yyyyMm);
+        when(certReimbursementRepository.findByPayoutMethodAndPayoutPayrollMonthAndStatusIn(eq("NEXT_PAYROLL"), eq(yyyyMm), anyCollection()))
+                .thenReturn(List.of(c));
+    }
+
+    @Test
+    void bankFileIncludesPayrollBundledCertReimbursement() {
+        PayrollReport batch = draftBatch();
+        batch.setStatus(PayrollService.APPROVED_BY_CEO);
+        when(payrollReportRepository.findById(batch.getId())).thenReturn(Optional.of(batch));
+        when(payrollRepository.findByPayrollReportId(batch.getId())).thenReturn(List.of(
+                Payroll.builder().employeeId(salesStaff.getId()).netSalary(10_000_000.0).build()));
+        when(userRepository.findAllById(any())).thenReturn(List.of(salesStaff));
+        bundledReimbursementFor(salesStaff, "2026-11", 2_000_000);
+
+        String csv = service.buildBankTransferCsv(batch.getId(), principal(accountant));
+
+        assertTrue(csv.contains(",12000000,"), csv);                 // 10tr lương + 2tr hoàn ứng
+        assertTrue(csv.contains("TONG CONG,,,12000000"), csv);
+    }
+
+    @Test
+    void markPaidMarksBundledReimbursementDisbursedAndNotifiesTotal() {
+        PayrollReport batch = draftBatch();
+        batch.setStatus(PayrollService.APPROVED_BY_CEO);
+        when(payrollReportRepository.findById(batch.getId())).thenReturn(Optional.of(batch));
+        when(payrollRepository.findByPayrollReportId(batch.getId())).thenReturn(List.of(
+                Payroll.builder().employeeId(salesStaff.getId()).netSalary(10_000_000.0).build()));
+        bundledReimbursementFor(salesStaff, "2026-11", 2_000_000);
+
+        service.markPaid(batch.getId(), "UNC-11", principal(accountant));
+
+        verify(techFinanceIntegrationService).markPayrollBundledReimbursementsDisbursed(
+                eq(List.of(salesStaff.getId())), eq(java.time.YearMonth.of(2026, 11)), eq("UNC-11"), eq(accountant.getId()));
+        verify(notificationService).createNotification(eq(salesStaff.getId()), eq("PAYROLL"), anyString(),
+                contains("Tổng chuyển khoản"), anyString(), anyString());
+    }
+
+    @Test
+    void batchViewTotalPayoutIncludesBundledReimbursement() {
+        PayrollReport batch = draftBatch();
+        batch.setGeneratedAt(java.time.LocalDateTime.now());
+        batch.setTotalNetSalary(10_000_000.0);
+        when(payrollReportRepository.findByMonthAndYearAndReportLevel(11, 2026, "DEPARTMENT")).thenReturn(List.of(batch));
+        when(payrollRepository.findByPayrollReportId(batch.getId())).thenReturn(List.of(
+                Payroll.builder().employeeId(salesStaff.getId()).netSalary(10_000_000.0).build()));
+        bundledReimbursementFor(salesStaff, "2026-11", 2_000_000);
+
+        var view = service.getBatches(11, 2026, principal(accountant)).stream()
+                .filter(v -> v.departmentId() == SALES).findFirst().orElseThrow();
+
+        assertEquals(2_000_000, view.totalReimbursement(), 1);
+        assertEquals(12_000_000, view.totalPayout(), 1);
     }
 
     private PayrollReport draftBatch() {

@@ -83,6 +83,11 @@ const closedByText = (b) => {
     return monthEnded(b) ? 'Trưởng phòng chưa chốt công' : 'Chốt công được sau khi hết tháng';
 };
 const money = (v) => v != null ? formatCurrencyVND(v) : '—';
+// Tổng chi trả = thực nhận + hoàn ứng chứng chỉ gộp kỳ lương (khớp file chi lương ngân hàng)
+const payout = (b) => b.totalPayout ?? b.totalNetSalary;
+const ReimbNote = ({ b }) => b.totalReimbursement > 0
+    ? <div className="text-[11px] font-normal text-indigo-600 whitespace-nowrap">gồm hoàn ứng CC {formatCurrencyVND(b.totalReimbursement)}</div>
+    : null;
 
 export default function PayrollBatchTable({ batches, onAction, busyKey }) {
     if (batches.length === 0) {
@@ -104,7 +109,7 @@ export default function PayrollBatchTable({ batches, onAction, busyKey }) {
                         <div className="grid grid-cols-3 gap-2 text-xs">
                             <div><div className="text-slate-400">Nhân sự</div><div className="font-medium text-slate-700">{b.totalEmployees ?? '—'}</div></div>
                             <div><div className="text-slate-400">Tổng gross</div><div className="font-medium text-slate-700 tabular-nums">{money(b.totalGrossSalary)}</div></div>
-                            <div><div className="text-slate-400">Thực nhận</div><div className="font-semibold text-blue-700 tabular-nums">{money(b.totalNetSalary)}</div></div>
+                            <div><div className="text-slate-400">Tổng chi trả</div><div className="font-semibold text-blue-700 tabular-nums">{money(payout(b))}</div><ReimbNote b={b} /></div>
                         </div>
                         <ActionButtons b={b} onAction={onAction} busyKey={busyKey} />
                     </li>
@@ -119,7 +124,7 @@ export default function PayrollBatchTable({ batches, onAction, busyKey }) {
                             <th className="px-6 py-4 font-semibold">Trạng thái</th>
                             <th className="px-6 py-4 font-semibold text-center">Nhân sự</th>
                             <th className="px-6 py-4 font-semibold text-right">Tổng gross</th>
-                            <th className="px-6 py-4 font-semibold text-right">Tổng thực nhận</th>
+                            <th className="px-6 py-4 font-semibold text-right">Tổng chi trả</th>
                             <th className="px-6 py-4 font-semibold">Thao tác</th>
                         </tr>
                     </thead>
@@ -133,7 +138,7 @@ export default function PayrollBatchTable({ batches, onAction, busyKey }) {
                                 <td className="px-6 py-4"><StatusDetail b={b} /></td>
                                 <td className="px-6 py-4 text-center text-slate-600">{b.totalEmployees ?? '—'}</td>
                                 <td className="px-6 py-4 text-right text-slate-600 tabular-nums whitespace-nowrap">{money(b.totalGrossSalary)}</td>
-                                <td className="px-6 py-4 text-right font-semibold text-blue-700 tabular-nums whitespace-nowrap">{money(b.totalNetSalary)}</td>
+                                <td className="px-6 py-4 text-right font-semibold text-blue-700 tabular-nums whitespace-nowrap">{money(payout(b))}<ReimbNote b={b} /></td>
                                 <td className="px-6 py-4"><ActionButtons b={b} onAction={onAction} busyKey={busyKey} /></td>
                             </tr>
                         ))}

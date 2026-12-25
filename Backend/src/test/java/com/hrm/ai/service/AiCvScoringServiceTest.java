@@ -67,6 +67,32 @@ class AiCvScoringServiceTest {
         assertThrows(AppException.class, () -> service.parseStrictModelOutput(poisoned));
     }
 
+    @Test
+    void longCriterionNameMatchesQuoteByKeywords() throws Exception {
+        String quote = "Phát triển backend bằng Java và Spring Boot cho hệ thống đặt hàng";
+        JsonNode longName = mapper.readTree("""
+                {"criteria":[{"id":"C1","name":"Kinh nghiệm làm việc với Java và Spring Boot","type":"MUST",
+                "weight":100,"synonyms":[],"evidence_expected":"Kinh nghiệm dự án"}]}
+                """);
+        JsonNode result = mapper.readTree(service.score(model(quote, "EXPERIENCE"), longName,
+                "Kinh nghiệm: " + quote, "Tuyển lập trình viên", 9L, List.of(), extraction(), meta()).computedResult());
+
+        assertEquals("DEMONSTRATED", result.path("criteria").get(0).path("evidence_level").asText());
+    }
+
+    @Test
+    void quoteSharingOnlyGenericWordsIsStillRejected() throws Exception {
+        String quote = "Kinh nghiệm làm việc và phát triển hệ thống với PHP";
+        JsonNode longName = mapper.readTree("""
+                {"criteria":[{"id":"C1","name":"Kinh nghiệm làm việc với Java và Spring Boot","type":"MUST",
+                "weight":100,"synonyms":[],"evidence_expected":"Kinh nghiệm dự án"}]}
+                """);
+        JsonNode result = mapper.readTree(service.score(model(quote, "EXPERIENCE"), longName,
+                quote, "Tuyển lập trình viên", 9L, List.of(), extraction(), meta()).computedResult());
+
+        assertEquals("NONE", result.path("criteria").get(0).path("evidence_level").asText());
+    }
+
     private JsonNode criteria() throws Exception {
         return mapper.readTree("""
                 {"criteria":[{"id":"C1","name":"Spring Boot","type":"MUST","weight":100,

@@ -27,6 +27,7 @@ public class AccountCreationService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final EmailService emailService;
+    private final HiredCompensationService hiredCompensationService;
 
     public List<AccountCreationRequest> getPendingRequests() {
         return requestRepository.findByStatus(AccountCreationRequest.RequestStatus.PENDING_ADMIN);
@@ -126,6 +127,8 @@ public class AccountCreationService {
                     .build();
         }
         user = userRepository.save(user);
+        // Lương/phụ cấp đã chốt trong offer phải sang tài khoản, nếu không bảng lương sẽ tính ra 0 đồng.
+        hiredCompensationService.applyToAccount(user, employeeId);
         request.setUserId(user.getId());
         request.setStatus(AccountCreationRequest.RequestStatus.PROVISIONED);
         requestRepository.save(request);

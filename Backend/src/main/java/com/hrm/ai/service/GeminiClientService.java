@@ -39,7 +39,7 @@ public class GeminiClientService {
     @Value("${app.gemini.model:gemini-3.5-flash-lite}")
     private String model;
 
-    @Value("${app.gemini.fallback-models:gemini-2.5-flash-lite,gemini-2.5-flash,gemini-2.0-flash}")
+    @Value("${app.gemini.fallback-models:gemini-3.1-flash-lite,gemini-flash-lite-latest}")
     private String fallbackModelsCsv;
 
     public boolean isConfigured() {
@@ -71,7 +71,7 @@ public class GeminiClientService {
                     .forEach(ordered::add);
         }
         if (ordered.isEmpty()) {
-            ordered.add("gemini-2.5-flash-lite");
+            ordered.add("gemini-3.1-flash-lite");
         }
         return new ArrayList<>(ordered);
     }
@@ -96,6 +96,12 @@ public class GeminiClientService {
                 || lower.contains("not found")
                 || lower.contains("503")
                 || lower.contains("overloaded");
+    }
+
+    private boolean isQuotaError(String msg) {
+        if (msg == null) return false;
+        String lower = msg.toLowerCase(Locale.ROOT);
+        return lower.contains("429") || lower.contains("resource_exhausted") || lower.contains("quota");
     }
 
     private boolean isTransientError(Throwable t) {
@@ -256,17 +262,19 @@ public class GeminiClientService {
                 JsonNode content = root.get("candidates").get(0).get("content");
                 if (content != null && content.has("parts") && content.get("parts").isArray()
                         && content.get("parts").size() > 0) {
-                    // Ưu tiên lấy text part chính thức (bỏ qua thought part nếu model có trả thinking riêng)
+                    // Gemini có thể chia một câu trả lời thành nhiều text part, phải ghép đủ (bỏ qua thought part)
                     String fallbackThought = null;
+                    StringBuilder answer = new StringBuilder();
                     for (JsonNode part : content.get("parts")) {
                         if (part.has("text")) {
                             if (part.path("thought").asBoolean(false)) {
                                 if (fallbackThought == null) fallbackThought = part.get("text").asText("").trim();
                                 continue;
                             }
-                            return part.get("text").asText("").trim();
+                            answer.append(part.get("text").asText(""));
                         }
                     }
+                    if (!answer.toString().isBlank()) return answer.toString().trim();
                     if (fallbackThought != null) return fallbackThought;
                     return ""; // Không có text part (ví dụ: chỉ có functionCall)
                 }
@@ -346,8 +354,8 @@ public class GeminiClientService {
         }
 
         List<String> candidates = resolveChatCandidateModels();
-        // Giới hạn tối đa 2 model ứng viên trong 1 lượt chat tương tác để đảm bảo phản hồi nhanh
-        List<String> modelsToTry = candidates.size() > 2 ? candidates.subList(0, 2) : candidates;
+        // Giới hạn tối đa 3 model ứng viên trong 1 lượt chat tương tác để đảm bảo phản hồi nhanh
+        List<String> modelsToTry = candidates.size() > 3 ? candidates.subList(0, 3) : candidates;
         return tryChatWithModels(modelsToTry, 0, requestBody, history != null ? history.size() : 0, tools != null);
     }
 
@@ -373,7 +381,9 @@ public class GeminiClientService {
                 .bodyToMono(String.class)
                 .timeout(timeout)
                 .retryWhen(Retry.backoff(1, Duration.ofSeconds(1))
-                        .filter(this::isTransientError)
+                        // Hết hạn mức thì chuyển ngay sang model dự phòng, gọi lại cùng model chỉ tốn thêm lượt.
+                        .filter(t -> isTransientError(t)
+                                && !(index + 1 < models.size() && isQuotaError(t.getMessage())))
                         .doBeforeRetry(sig -> log.warn("[Gemini Chat] model={} tạm bận, thử lại nhanh lần 1: {}",
                                 targetModel, sig.failure().getMessage())))
                 .doOnSuccess(resp -> resetCooldown())

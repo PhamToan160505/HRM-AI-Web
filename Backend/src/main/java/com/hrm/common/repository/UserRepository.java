@@ -47,6 +47,13 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @org.springframework.data.jpa.repository.Query("SELECT d.tenPhong, COUNT(u) FROM User u JOIN com.hrm.common.entity.Department d ON u.departmentId = d.id GROUP BY d.tenPhong")
     java.util.List<Object[]> getDepartmentDistributionRaw();
 
+    /** Mọi phòng ban (kể cả phòng chưa có ai) kèm số nhân sự đang làm việc. */
+    @org.springframework.data.jpa.repository.Query("SELECT d.tenPhong, COUNT(u) FROM com.hrm.common.entity.Department d LEFT JOIN User u ON u.departmentId = d.id AND u.active = true GROUP BY d.id, d.tenPhong ORDER BY d.tenPhong")
+    java.util.List<Object[]> getActiveDepartmentHeadcounts();
+
+    @org.springframework.data.jpa.repository.Query("SELECT u.role, COUNT(u) FROM User u WHERE u.departmentId = :departmentId AND u.active = true GROUP BY u.role")
+    java.util.List<Object[]> getActiveRoleDistributionByDepartmentId(@org.springframework.data.repository.query.Param("departmentId") Long departmentId);
+
     @org.springframework.data.jpa.repository.Query("SELECT u.role, COUNT(u) FROM User u WHERE u.departmentId = :departmentId GROUP BY u.role")
     java.util.List<Object[]> getRoleDistributionByDepartmentId(@org.springframework.data.repository.query.Param("departmentId") Long departmentId);
 

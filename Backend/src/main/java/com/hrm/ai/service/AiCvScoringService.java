@@ -23,6 +23,14 @@ public class AiCvScoringService {
     private static final Set<String> SECTIONS = Set.of(
             "EXPERIENCE", "PROJECT", "SKILLS", "TITLE", "EDUCATION", "OTHER");
     private static final Set<String> POLARITIES = Set.of("AFFIRMED", "NEGATED", "UNCLEAR");
+    /** Từ chung chung trong tên tiêu chí, không chứng minh được trích dẫn nói đúng tiêu chí. */
+    private static final List<String> GENERIC_CRITERION_PHRASES = List.of(
+            "kinh nghiem", "lam viec", "phat trien", "xay dung", "su dung", "thanh thao", "hieu biet",
+            "kien thuc", "ky nang", "nang luc", "chuyen mon", "ky thuat", "bo tro", "chinh", "vi tri",
+            "phu hop", "cap bac", "thuc te", "du an", "it nhat", "toi thieu", "nam", "co so du lieu",
+            "he thong", "cong cu", "lap trinh vien", "nhan vien", "chuyen vien", "lap trinh", "co", "va",
+            "voi", "ve", "hoac", "cac", "cho", "trong", "tren", "and", "with", "or", "in", "of",
+            "experience", "knowledge", "skills", "using");
     private static final Set<String> DETAIL_TYPES = Set.of("role", "scope", "duration", "metric", "outcome");
     private static final Pattern METRIC_PATTERN = Pattern.compile("(?i)\\b\\d+(?:[.,]\\d+)?\\s*(?:%|percent|triệu|million|k|m|users?|người dùng|requests?|giao dịch)\\b");
     private static final Pattern DURATION_PATTERN = Pattern.compile("(?i)\\b\\d+(?:[.,]\\d+)?\\s*(?:năm|tháng|tuần|ngày|years?|months?|weeks?|days?)\\b");
@@ -270,10 +278,29 @@ public class AiCvScoringService {
         return List.copyOf(criteria);
     }
 
+    /**
+     * Trích dẫn phải nhắc tới tiêu chí. Tên tiêu chí thường là câu dài ("Kinh nghiệm làm việc với Java
+     * và Spring Boot") nên ngoài khớp nguyên văn còn so theo từ khóa sau khi bỏ các từ chung chung.
+     */
     private boolean mentionsCriterion(String normalizedQuote, Criterion criterion) {
         if (normalizedQuote.contains(AiTextSafetyService.normalize(criterion.name()))) return true;
-        return criterion.synonyms().stream().map(AiTextSafetyService::normalize)
-                .filter(value -> !value.isBlank()).anyMatch(normalizedQuote::contains);
+        if (criterion.synonyms().stream().map(AiTextSafetyService::normalize)
+                .filter(value -> !value.isBlank()).anyMatch(normalizedQuote::contains)) return true;
+
+        Set<String> keywords = criterionKeywords(criterion.name());
+        if (keywords.isEmpty()) return false;
+        Set<String> quoteTokens = new HashSet<>(Arrays.asList(normalizedQuote.split(" ")));
+        long matched = keywords.stream()
+                .filter(word -> quoteTokens.contains(word) || quoteTokens.contains(word + "s")).count();
+        return matched * 3 >= keywords.size() * 2L;
+    }
+
+    private Set<String> criterionKeywords(String name) {
+        String text = " " + AiTextSafetyService.normalize(name) + " ";
+        for (String phrase : GENERIC_CRITERION_PHRASES) text = text.replace(" " + phrase + " ", " ");
+        Set<String> keywords = new LinkedHashSet<>();
+        for (String word : text.trim().split(" ")) if (word.length() >= 2) keywords.add(word);
+        return keywords;
     }
 
     private boolean containsNegation(String normalizedQuote, List<String> negations) {
