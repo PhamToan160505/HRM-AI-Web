@@ -6,6 +6,41 @@
 >
 > **Cập nhật (retest lần 2):** đã sửa **toàn bộ 8 lỗi và 2 quan sát**. Bộ QC mở rộng lên **64 ca: 64/64 đạt**. Unit test backend: **77/77 đạt**.
 
+## 0. Kiểm tra lại ngày 11/12/2026 (sau khi nhóm gộp code vào main)
+
+Code kiểm tra: `main` @ `7e8de5f`, có thêm phân hệ Công nghệ, Kinh doanh và phần **liên kết Tài chính – Công nghệ** (hoàn ứng chứng chỉ, đồng bộ lương) do Tường làm.
+
+| Hạng mục | Kết quả |
+|----------|---------|
+| Unit test module lương | `PayrollWorkflowTest` 17/17 · `PayrollPeriodLockTest` 6/6 · `AttendanceServiceTest` 5/5 |
+| Unit test toàn backend | 1 test fail **ngoài module lương**: `AiCriteriaSuggestionServiceTest.rejectsSensitiveCriteriaReturnedByModel` (module AI tuyển dụng) |
+| QC trên app thật | **64/66 đạt**. Toàn bộ luồng lương cũ vẫn đúng; 2 ca fail nằm ở phần tích hợp mới |
+| Dữ liệu | Đã dọn và khôi phục; không đụng tới kỳ lương tháng 10, 11 đang có |
+
+### Lỗi mới: BUG-09, hoàn ứng chứng chỉ "gộp kỳ lương" không khớp với chi trả (mức Cao)
+- **Trạng thái:** ✅ **ĐÃ SỬA**, làm đúng cả 3 đề xuất bên dưới. Retest trên app thật **69/69 ca đạt**, gồm T1–T5:
+  - File chi lương và tổng chi trả của kỳ lương đã gồm khoản hoàn ứng.
+  - Chi riêng bị chặn (409).
+  - Khi kỳ lương được chi trả, khoản hoàn ứng tự chuyển `DISBURSED` với mã chứng từ của kỳ lương; thông báo cho nhân viên có dòng "Tổng chuyển khoản".
+  - Unit test: thêm 3 test, `PayrollWorkflowTest` 20/20.
+- **Hiện tượng:**
+  - Khoản hoàn ứng chứng chỉ có phương thức `NEXT_PAYROLL` (gộp kỳ lương) được **cộng vào "Tổng thực nhận"** trong chi tiết bảng lương và phiếu lương của nhân viên.
+  - Nhưng **file chi lương CSV, tổng thực nhận của kỳ lương và thông báo chi trả** vẫn chỉ dùng lương Net.
+- **Bằng chứng (ca T1, T2):** nhân viên Nguyễn Hải Yến có khoản hoàn ứng 2.000.000 đ gộp kỳ lương 9/2026.
+  - Phiếu lương ghi tổng 2.000.000 đ, nhưng file ngân hàng chi **0 đ**.
+  - Tổng kỳ lương ghi 4.400.000 đ, trong khi tổng theo từng người là 6.400.000 đ.
+- **Bằng chứng (ca T3):** khoản đã chọn "gộp kỳ lương" **vẫn bấm "Đã chi" riêng được** kèm mã chuyển khoản riêng, mà phiếu lương vẫn ghi khoản này nằm trong lương. Kế toán không biết đã trả theo đường nào, dễ chi sót hoặc chi trùng.
+- **Đề xuất:**
+  1. Cộng khoản hoàn ứng `NEXT_PAYROLL` đã duyệt vào tổng kỳ lương, file chi lương và thông báo chi trả. Khoản này không tính thuế và bảo hiểm, đúng như đang làm.
+  2. Khi kỳ lương chuyển sang `PAID`, tự đánh dấu các khoản này là `DISBURSED`, dùng mã chứng từ của kỳ lương.
+  3. Chặn bấm "Đã chi" riêng cho khoản đã chọn gộp kỳ lương.
+
+### Quan sát mới
+- **OBS-03:** đồng bộ tăng lương từ Công nghệ ghi thẳng vào lương cơ bản hiện tại của nhân viên. Bảng lương luôn tính theo **mức lương hiện tại**, không theo ngày hiệu lực. Vì vậy nếu tháng trước chưa tính lương, tháng đó cũng sẽ dùng mức lương mới. Hạn chế này có sẵn từ trước, áp dụng cả với tab "Cấu hình lương nhân viên".
+- **OBS-04:** phòng Kinh doanh và phòng TC-KT hiện mỗi phòng có **2 Giám đốc** (thêm tài khoản test). Luồng vẫn chạy đúng: GĐ nào xác nhận cũng được, cả hai đều nhận thông báo.
+
+---
+
 ## 1. Tóm tắt
 
 | Hạng mục | Kết quả |

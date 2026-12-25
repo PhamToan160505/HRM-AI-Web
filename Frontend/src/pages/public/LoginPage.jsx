@@ -84,7 +84,7 @@ export default function LoginPage() {
     }
 
     setValidationErrors({});
-    await handleLogin(maNhanVien, password);
+    await handleLogin(maNhanVien.trim(), password);
   };
 
   const updateField = (field, value) => {

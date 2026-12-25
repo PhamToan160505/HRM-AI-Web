@@ -449,75 +449,40 @@ public class DataSeeder implements CommandLineRunner {
     }
 
     private void updateDemoMaNhanVien() {
-        userRepository.findByEmail("admin@hrm.vn").ifPresent(u -> {
-            u.setMaNhanVien("99000001");
-            userRepository.save(u);
-        });
-        userRepository.findByEmail("ceo@hrm.vn").ifPresent(u -> {
-            u.setMaNhanVien("99000002");
-            userRepository.save(u);
-        });
-        userRepository.findByEmail("giamdocphongban@hrm.vn").ifPresent(u -> {
-            u.setMaNhanVien("88000001");
-            userRepository.save(u);
-        });
-        userRepository.findByEmail("giamdocphong@hrm.vn").ifPresent(u -> {
-            u.setMaNhanVien("88000002");
-            userRepository.save(u);
-        });
-        userRepository.findByEmail("truongphong@hrm.vn").ifPresent(u -> {
-            u.setMaNhanVien("01000001");
-            userRepository.save(u);
-        });
-        userRepository.findByEmail("nhanvien@hrm.vn").ifPresent(u -> {
-            u.setMaNhanVien("01000002");
-            userRepository.save(u);
-        });
-        userRepository.findByEmail("truongphong_kt@hrm.vn").ifPresent(u -> {
-            u.setMaNhanVien("02000001");
-            userRepository.save(u);
-        });
-        userRepository.findByEmail("dev_nam@hrm.vn").ifPresent(u -> {
-            u.setMaNhanVien("02000002");
-            userRepository.save(u);
-        });
-        userRepository.findByEmail("dev_lan@hrm.vn").ifPresent(u -> {
-            u.setMaNhanVien("02000003");
-            userRepository.save(u);
-        });
-        userRepository.findByEmail("tester_hung@hrm.vn").ifPresent(u -> {
-            u.setMaNhanVien("02000004");
-            userRepository.save(u);
-        });
-        userRepository.findByEmail("giamdoc_tc@hrm.vn").ifPresent(u -> {
-            u.setMaNhanVien("88000003");
-            userRepository.save(u);
-        });
-        userRepository.findByEmail("ketoantruong@hrm.vn").ifPresent(u -> {
-            u.setMaNhanVien("03000001");
-            userRepository.save(u);
-        });
-        userRepository.findByEmail("ketoan@hrm.vn").ifPresent(u -> {
-            u.setMaNhanVien("03000002");
-            userRepository.save(u);
-        });
-        userRepository.findByEmail("director@sales.example.test").ifPresent(u -> {
-            u.setMaNhanVien("79000104");
-            userRepository.save(u);
-        });
-        userRepository.findByEmail("manager@sales.example.test").ifPresent(u -> {
-            u.setMaNhanVien("79000101");
-            userRepository.save(u);
-        });
-        userRepository.findByEmail("employee-a@sales.example.test").ifPresent(u -> {
-            u.setMaNhanVien("79000102");
-            userRepository.save(u);
-        });
-        userRepository.findByEmail("employee-b@sales.example.test").ifPresent(u -> {
-            u.setMaNhanVien("79000103");
-            userRepository.save(u);
-        });
+        assignDemoMaNhanVien("admin@hrm.vn", "99000001");
+        assignDemoMaNhanVien("ceo@hrm.vn", "99000002");
+        assignDemoMaNhanVien("giamdocphongban@hrm.vn", "88000001");
+        assignDemoMaNhanVien("giamdocphong@hrm.vn", "88000002");
+        assignDemoMaNhanVien("truongphong@hrm.vn", "01000001");
+        assignDemoMaNhanVien("nhanvien@hrm.vn", "01000002");
+        assignDemoMaNhanVien("truongphong_kt@hrm.vn", "02000001");
+        assignDemoMaNhanVien("dev_nam@hrm.vn", "02000002");
+        assignDemoMaNhanVien("dev_lan@hrm.vn", "02000003");
+        assignDemoMaNhanVien("tester_hung@hrm.vn", "02000004");
+        assignDemoMaNhanVien("giamdoc_tc@hrm.vn", "88000003");
+        assignDemoMaNhanVien("ketoantruong@hrm.vn", "03000001");
+        assignDemoMaNhanVien("ketoan@hrm.vn", "03000002");
+        assignDemoMaNhanVien("director@sales.example.test", "79000104");
+        assignDemoMaNhanVien("manager@sales.example.test", "79000101");
+        assignDemoMaNhanVien("employee-a@sales.example.test", "79000102");
+        assignDemoMaNhanVien("employee-b@sales.example.test", "79000103");
         log.info("[Seed] Đã cập nhật mã nhân viên tĩnh cho các tài khoản demo.");
+    }
+
+    private void assignDemoMaNhanVien(String email, String maNhanVien) {
+        userRepository.findByEmail(email).ifPresent(u -> {
+            if (maNhanVien.equals(u.getMaNhanVien())) {
+                return;
+            }
+            var existingOwner = userRepository.findByMaNhanVien(maNhanVien);
+            if (existingOwner.isPresent() && !existingOwner.get().getId().equals(u.getId())) {
+                log.warn("[Seed] Bỏ qua cập nhật mã {} cho {} vì mã này đang thuộc về user {} (id={})",
+                        maNhanVien, email, existingOwner.get().getEmail(), existingOwner.get().getId());
+                return;
+            }
+            u.setMaNhanVien(maNhanVien);
+            userRepository.save(u);
+        });
     }
 
     private void seedTechProjects() {
