@@ -57,7 +57,7 @@ public class ApplicationService {
 
     public Application getApplicationById(Long id) {
         return applicationRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Application not found"));
+                .orElseThrow(() -> com.hrm.exception.AppException.notFound("Không tìm thấy hồ sơ ứng viên"));
     }
 
     @Transactional
@@ -253,6 +253,7 @@ public class ApplicationService {
             String requestId,
             String idempotencyKey) {
         Application app = getApplicationById(id);
+        requireHrForHrCvReview(app, userDetails);
         Role targetRole = app.getJobPosting().getTargetRole();
         if (targetRole == null) {
             targetRole = Role.NHAN_VIEN; // fallback
@@ -266,7 +267,7 @@ public class ApplicationService {
                 
                 if (userDetails.getDepartmentId() == null || 
                     !userDetails.getDepartmentId().equals(app.getJobPosting().getDepartmentId())) {
-                    throw new RuntimeException("Bạn không có quyền duyệt hồ sơ chuyên môn của phòng ban khác");
+                    throw com.hrm.exception.AppException.forbidden("Bạn không có quyền duyệt hồ sơ chuyên môn của phòng ban khác");
                 }
             }
         }
@@ -325,6 +326,7 @@ public class ApplicationService {
             String requestId,
             String idempotencyKey) {
         Application app = getApplicationById(id);
+        requireHrForHrCvReview(app, userDetails);
 
         if (app.getApprovalStatus() == ApplicationStatus.PENDING_OFFER_APPROVAL
                 || app.getApprovalStatus() == ApplicationStatus.OFFER_INTERNALLY_APPROVED) {
@@ -364,7 +366,7 @@ public class ApplicationService {
                 }
                 
                 if (!isSameDepartment && !isHR) {
-                    throw new RuntimeException("Bạn không có quyền từ chối hồ sơ chuyên môn của phòng ban khác");
+                    throw com.hrm.exception.AppException.forbidden("Bạn không có quyền từ chối hồ sơ chuyên môn của phòng ban khác");
                 }
             }
         }
@@ -400,6 +402,22 @@ public class ApplicationService {
         return savedApp;
     }
 
+    /** Bước "HR duyệt CV" là của phòng Nhân sự; trưởng phòng/giám đốc phòng khác không được làm thay. */
+    private void requireHrForHrCvReview(Application app, com.hrm.security.CustomUserDetails userDetails) {
+        if (app.getApprovalStatus() != ApplicationStatus.PENDING_HR_CV_REVIEW
+                || (userDetails.getRole() != Role.TRUONG_PHONG && userDetails.getRole() != Role.GIAM_DOC_PHONG_BAN)) {
+            return;
+        }
+        boolean isHr = userDetails.getDepartmentId() != null
+                && departmentRepository.findById(userDetails.getDepartmentId())
+                .map(department -> "Nhân sự".equalsIgnoreCase(department.getTenPhong().trim()))
+                .orElse(false);
+        if (!isHr) {
+            throw com.hrm.exception.AppException.forbidden(
+                    "Hồ sơ đang chờ phòng Nhân sự duyệt CV, phòng ban khác chưa thể xử lý");
+        }
+    }
+
     public void deleteApplication(Long id) {
         Application app = getApplicationById(id);
         // Should optionally delete files from Cloudinary here if needed, but for now just delete DB record
@@ -419,11 +437,11 @@ public class ApplicationService {
         JobPosting job = jobPostingService.getJobBySlug(slug);
 
         if (job.getStatus() != JobPostingStatus.OPEN) {
-            throw new RuntimeException("Tin tuyển dụng này đã đóng");
+            throw com.hrm.exception.AppException.conflict("Tin tuyển dụng này đã đóng");
         }
         
         if (job.getHanNopHoSo() != null && java.time.LocalDateTime.now().isAfter(job.getHanNopHoSo())) {
-            throw new RuntimeException("Đợt tuyển dụng này đã hết hạn nộp hồ sơ (" + job.getHanNopHoSo().toLocalDate() + ")");
+            throw com.hrm.exception.AppException.conflict("Đợt tuyển dụng này đã hết hạn nộp hồ sơ (" + job.getHanNopHoSo().toLocalDate() + ")");
         }
 
         String normalizedEmail = email == null ? "" : email.trim().toLowerCase(java.util.Locale.ROOT);

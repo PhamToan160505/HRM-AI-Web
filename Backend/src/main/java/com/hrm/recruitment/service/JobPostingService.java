@@ -371,7 +371,7 @@ public class JobPostingService {
             String reason,
             com.hrm.security.CustomUserDetails actor) {
         JobPosting job = jobPostingRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Không tìm thấy tin tuyển dụng"));
+                .orElseThrow(() -> com.hrm.exception.AppException.notFound("Không tìm thấy tin tuyển dụng"));
         JobPostingStatus target;
         try {
             target = JobPostingStatus.valueOf(status == null ? "" : status.trim().toUpperCase(java.util.Locale.ROOT));
@@ -408,7 +408,7 @@ public class JobPostingService {
     @org.springframework.transaction.annotation.Transactional
     public void deleteJob(Long id) {
         JobPosting job = jobPostingRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Không tìm thấy tin tuyển dụng"));
+                .orElseThrow(() -> com.hrm.exception.AppException.notFound("Không tìm thấy tin tuyển dụng"));
         // Delete all applications linked to this job first to prevent constraint violations
         List<com.hrm.recruitment.entity.Application> apps = applicationRepository.findByJobPostingId(id);
         applicationRepository.deleteAll(apps);

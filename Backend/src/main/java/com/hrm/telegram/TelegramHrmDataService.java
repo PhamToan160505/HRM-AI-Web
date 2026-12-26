@@ -19,6 +19,7 @@ import com.hrm.request.service.EmployeeRequestService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
@@ -287,17 +288,17 @@ public class TelegramHrmDataService {
 
     // ─── ACTION: Duyệt đơn ───────────────────────────────────────────────────
 
-    @Transactional
+    // Không mở transaction bao ngoài: nếu EmployeeRequestService báo lỗi (sai quyền, đơn đã xử lý...),
+    // transaction chung bị rollback-only sẽ ném lỗi khi kết thúc và bot im lặng thay vì trả lời lý do.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public String approveRequestById(Long managerId, Long requestId, String note) {
         try {
             ApproveRequestDto dto = new ApproveRequestDto();
             dto.setNote(note != null && !note.isBlank() ? note : "Duyệt qua Telegram Bot");
-            employeeRequestService.approveRequest(managerId, requestId, dto);
-
-            var req = employeeRequestRepository.findById(requestId).orElseThrow();
+            var req = employeeRequestService.approveRequest(managerId, requestId, dto);
             return String.format("✅ Đã duyệt đơn #%d của %s thành công!\nThời gian: %s đến %s",
                     requestId,
-                    req.getUser().getHoTen(),
+                    req.getHoTen(),
                     req.getStartDate().format(DATE_FMT),
                     req.getEndDate().format(DATE_FMT));
         } catch (Exception e) {
@@ -308,17 +309,15 @@ public class TelegramHrmDataService {
 
     // ─── ACTION: Từ chối đơn ─────────────────────────────────────────────────
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public String rejectRequestById(Long managerId, Long requestId, String reason) {
         try {
             ApproveRequestDto dto = new ApproveRequestDto();
             dto.setNote(reason != null && !reason.isBlank() ? reason : "Từ chối qua Telegram Bot");
-            employeeRequestService.rejectRequest(managerId, requestId, dto);
-
-            var req = employeeRequestRepository.findById(requestId).orElseThrow();
+            var req = employeeRequestService.rejectRequest(managerId, requestId, dto);
             return String.format("❌ Đã từ chối đơn #%d của %s.\nLý do: %s",
                     requestId,
-                    req.getUser().getHoTen(),
+                    req.getHoTen(),
                     dto.getNote());
         } catch (Exception e) {
             log.error("Error rejecting request #{}", requestId, e);

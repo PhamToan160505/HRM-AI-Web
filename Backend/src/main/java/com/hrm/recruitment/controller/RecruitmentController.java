@@ -178,7 +178,7 @@ public class RecruitmentController {
     ) {
         String reason = (body != null) ? body.getOrDefault("reason", "") : "";
         if (reason.trim().isEmpty()) {
-            throw new RuntimeException("Phải nhập lý do từ chối");
+            throw com.hrm.exception.AppException.badRequest("Phải nhập lý do từ chối");
         }
         Application app = applicationService.rejectApplication(
                 id, userDetails, reason, requestId, idempotencyKey);

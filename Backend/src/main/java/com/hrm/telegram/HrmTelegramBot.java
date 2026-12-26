@@ -95,11 +95,17 @@ public class HrmTelegramBot extends TelegramLongPollingBot {
         log.info("Authorized user: {}", senderName);
 
         // ─── Xử lý lệnh slash (ưu tiên trước AI) ──────────────────────────
-        if (text.startsWith("/")) {
-            handleSlashCommand(chatId, text.toLowerCase(), message.getMessageId(), senderName, username);
-        } else {
-            // ─── Xử lý ngôn ngữ tự nhiên qua AI ─────────────────────────
-            handleNaturalLanguage(chatId, text, message.getMessageId(), senderName);
+        try {
+            if (text.startsWith("/")) {
+                handleSlashCommand(chatId, text, message.getMessageId(), senderName, username);
+            } else {
+                // ─── Xử lý ngôn ngữ tự nhiên qua AI ─────────────────────────
+                handleNaturalLanguage(chatId, text, message.getMessageId(), senderName, username);
+            }
+        } catch (Exception e) {
+            // Luôn phản hồi, không để người dùng chờ mà bot im lặng.
+            log.error("Lỗi xử lý tin nhắn Telegram từ chatId={}: {}", chatId, e.getMessage(), e);
+            sendReply(chatId, "⚠️ Có lỗi khi xử lý yêu cầu, bạn thử lại giúp mình nhé.", message.getMessageId());
         }
     }
 
@@ -107,9 +113,9 @@ public class HrmTelegramBot extends TelegramLongPollingBot {
 
     private void handleSlashCommand(String chatId, String cmd, Integer replyToMsgId, String sender, String username) {
         // Tách base command và arguments — xử lý cả "/duyet 5" lẫn "/help@Hrmaii_bot"
-        // cmd đã lowercase, ví dụ: "/nhanvien@hrmaii_bot" hoặc "/duyet 5 lý do"
+        // Chỉ đổi tên lệnh sang chữ thường, giữ nguyên lý do người dùng nhập
         String[] parts = cmd.trim().split("\\s+", 3);
-        String baseCmd = parts[0];
+        String baseCmd = parts[0].toLowerCase();
         // Bỏ @botname suffix trong base command
         if (baseCmd.contains("@")) {
             baseCmd = baseCmd.substring(0, baseCmd.indexOf("@"));
@@ -117,9 +123,7 @@ public class HrmTelegramBot extends TelegramLongPollingBot {
         }
 
         // Lấy managerId từ config map
-        Long managerId = properties.getUserIdMap() != null
-                ? properties.getUserIdMap().get(username != null ? username.toLowerCase() : "")
-                : null;
+        Long managerId = actorId(username);
 
         String response = switch (baseCmd) {
             case CMD_START      -> { aiConversation.clearHistory(chatId); yield buildWelcomeMessage(sender); }
@@ -172,19 +176,25 @@ public class HrmTelegramBot extends TelegramLongPollingBot {
 
     // ─────────────────────────── Natural Language ──────────────────────────
 
-    private void handleNaturalLanguage(String chatId, String text, Integer replyToMsgId, String sender) {
+    private void handleNaturalLanguage(String chatId, String text, Integer replyToMsgId, String sender, String username) {
         // Gửi "typing..." indicator
         sendTypingAction(chatId);
 
         log.info("[NaturalLanguage] Xử lý AI chat từ {} (chatId={}): {}", sender, chatId, text);
 
         // Dùng full AI conversation engine — không còn intent detection đơn giản nữa
-        String response = aiConversation.chat(chatId, sender, text);
+        String response = aiConversation.chat(chatId, sender, text, actorId(username));
 
         sendReply(chatId, response, replyToMsgId);
     }
 
     // ─────────────────────────── Helpers ───────────────────────────────────
+
+    /** ID tài khoản HRM gắn với username Telegram, null nếu chưa cấu hình. */
+    private Long actorId(String username) {
+        return properties.getUserIdMap() == null || username == null
+                ? null : properties.getUserIdMap().get(username.toLowerCase());
+    }
 
     private boolean isAuthorized(String chatId, String username) {
         // Cho phep tat ca thanh vien trong nhom Telegram Ban Giam Doc
@@ -279,6 +289,7 @@ public class HrmTelegramBot extends TelegramLongPollingBot {
                 Bạn cũng có thể gõ câu hỏi bằng tiếng Việt, ví dụ:
                 "Hôm nay có bao nhiêu nhân viên đi muộn?"
                 "Tổng chi phí lương tháng này là bao nhiêu?"
+                "Tạo yêu cầu tuyển 2 lập trình viên cho phòng Công nghệ"
                 
                 🔐 Bot chỉ dành cho CEO và Giám đốc.
                 """;

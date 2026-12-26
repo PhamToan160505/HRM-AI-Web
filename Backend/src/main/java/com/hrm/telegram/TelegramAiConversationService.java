@@ -13,7 +13,6 @@ import com.hrm.common.payroll.repository.PayrollRepository;
 import com.hrm.common.repository.DepartmentRepository;
 import com.hrm.common.repository.UserRepository;
 import com.hrm.recruitment.entity.ApplicationStatus;
-import com.hrm.recruitment.entity.JobPosting;
 import com.hrm.recruitment.entity.JobPostingStatus;
 import com.hrm.recruitment.repository.ApplicationRepository;
 import com.hrm.recruitment.repository.JobPostingRepository;
@@ -24,17 +23,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.text.Normalizer;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Pattern;
 
 /**
  * AI hoi thoai thong minh cho Telegram Bot.
@@ -56,15 +51,14 @@ public class TelegramAiConversationService {
     private final ApplicationRepository applicationRepository;
     private final EmployeeRequestRepository employeeRequestRepository;
     private final DepartmentRepository departmentRepository;
-    private final com.hrm.recruitment.service.PostingVersionLockService postingVersionLockService;
+    private final TelegramRequisitionService requisitionService;
     private final ObjectMapper objectMapper;
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final List<Role> EMPLOYEE_ROLES = List.of(
             Role.NHAN_VIEN, Role.TRUONG_PHONG, Role.GIAM_DOC_PHONG_BAN, Role.CEO
     );
-    private static final Pattern NONLATIN = Pattern.compile("[^\\w-]");
-    private static final Pattern WHITESPACE = Pattern.compile("[\\s]");
+    private static final String PREPARE_REQUISITION = "prepare_job_requisition";
 
     private final Map<String, List<ChatMessage>> conversationHistory =
             new ConcurrentHashMap<>(new LinkedHashMap<>(50, 0.75f, true) {
@@ -80,32 +74,42 @@ public class TelegramAiConversationService {
             + "Trong lúc chờ có thể xem số liệu ngay bằng lệnh: /dashboard, /chamcong, /luong, /tuyendung, /request.";
 
     @Transactional
-    public String chat(String chatId, String senderName, String message) {
+    public String chat(String chatId, String senderName, String message, Long actorId) {
+        String requisitionReply = requisitionService.handleReply(chatId, actorId, message);
+        if (requisitionReply != null) {
+            remember(chatId, message, requisitionReply);
+            return requisitionReply;
+        }
         List<ChatMessage> history = conversationHistory.getOrDefault(chatId, List.of());
         // Làm việc trên bản sao: lượt hỏi lỗi hoặc dữ liệu tra cứu tạm không được lẫn vào câu hỏi sau.
         List<ChatMessage> turn = new ArrayList<>(history);
         turn.add(ChatMessage.builder().role("user").content(message).build());
         String answer;
         try {
-            answer = askGemini(buildSystemPrompt(), turn);
+            answer = askGemini(buildSystemPrompt(), turn, chatId, actorId, message);
         } catch (Exception e) {
             log.error("[TelegramAI] Loi xu ly tin nhan tu chatId={}: {}", chatId, e.getMessage(), e);
             return BUSY_MESSAGE;
         }
         if (answer == null || answer.isBlank()) return BUSY_MESSAGE;
 
-        List<ChatMessage> updated = new ArrayList<>(history);
+        remember(chatId, message, answer);
+        return answer;
+    }
+
+    private void remember(String chatId, String message, String answer) {
+        List<ChatMessage> updated = new ArrayList<>(conversationHistory.getOrDefault(chatId, List.of()));
         updated.add(ChatMessage.builder().role("user").content(message).build());
         updated.add(ChatMessage.builder().role("model").content(answer).build());
         if (updated.size() > MAX_HISTORY) {
             updated = new ArrayList<>(updated.subList(updated.size() - MAX_HISTORY, updated.size()));
         }
         conversationHistory.put(chatId, updated);
-        return answer;
     }
 
     /** Gọi AI, chạy mọi hàm tra cứu AI yêu cầu (câu hỏi nhiều ý có thể cần nhiều hàm) rồi lấy câu trả lời cuối. */
-    private String askGemini(String systemPrompt, List<ChatMessage> turn) throws Exception {
+    private String askGemini(String systemPrompt, List<ChatMessage> turn, String chatId, Long actorId,
+                             String message) throws Exception {
         JsonNode tools = buildToolsDeclaration();
         for (int round = 0; round <= MAX_TOOL_ROUNDS; round++) {
             String raw = geminiClientService.callGeminiChat(systemPrompt, turn,
@@ -116,6 +120,8 @@ public class TelegramAiConversationService {
             List<JsonNode> calls = new ArrayList<>();
             for (JsonNode part : parts) if (part.has("functionCall")) calls.add(part.get("functionCall"));
             if (calls.isEmpty()) {
+                String written = requisitionService.writeIfAsked(chatId, actorId, message);
+                if (written != null) return written;
                 return parts.isArray() && !parts.isEmpty()
                         ? geminiClientService.extractTextFromGeminiResponse(raw) : null;
             }
@@ -125,6 +131,10 @@ public class TelegramAiConversationService {
             for (JsonNode call : calls) {
                 String name = call.path("name").asText();
                 log.info("[TelegramAI] AI yeu cau function: {} voi args: {}", name, call.get("args"));
+                // Bản nháp yêu cầu tuyển dụng phải hiện nguyên văn, không để AI diễn đạt lại hay tự báo "đã đăng".
+                if (PREPARE_REQUISITION.equals(name)) {
+                    return requisitionService.prepare(chatId, actorId, call.get("args"), message);
+                }
                 JsonNode result = executeFunction(name, call.get("args"));
                 names.append(names.isEmpty() ? "" : ", ").append(name);
                 results.append("Kết quả hàm '").append(name).append("': ").append(result).append("\n");
@@ -141,6 +151,7 @@ public class TelegramAiConversationService {
 
     public void clearHistory(String chatId) {
         conversationHistory.remove(chatId);
+        requisitionService.clear(chatId);
         log.info("[TelegramAI] Da xoa lich su hoi thoai chatId={}", chatId);
     }
 
@@ -216,7 +227,11 @@ public class TelegramAiConversationService {
         sb.append("\n=== HƯỚNG DẪN TRẢ LỜI ===\n");
         sb.append("1. LUÔN LUÔN TRẢ LỜI BẰNG TIẾNG VIỆT CÓ DẤU CHUẨN XÁC 100%, ĐẦY ĐỦ DẤU CÂU VÀ DẤU THANH (NGHIÊM CẤM VIẾT KHÔNG DẤU).\n");
         sb.append("2. Dùng emoji phù hợp để làm nổi bật thông tin quan trọng.\n");
-        sb.append("3. TẠO / ĐĂNG BÀI TUYỂN DỤNG: Khi người dùng yêu cầu tạo bài tuyển dụng, đăng bài tuyển dụng, hoặc đẩy bài tuyển dụng lên hệ thống -> Bạn BẮT BUỘC gọi hàm 'create_job_posting' để lưu vị trí tuyển dụng thực sự vào CSDL! NGHIÊM CẤM khẳng định đã tạo/đẩy bài thành công nếu KHÔNG gọi hàm 'create_job_posting'.\n");
+        sb.append("3. TUYỂN DỤNG VỊ TRÍ MỚI: Khi người dùng muốn tuyển người, tạo/đăng tin tuyển dụng, hoặc bổ sung/sửa thông tin cho yêu cầu đang soạn -> BẮT BUỘC gọi hàm '").append(PREPARE_REQUISITION)
+          .append("', kể cả khi mới có rất ít thông tin (hệ thống sẽ tự hỏi phần còn thiếu). Truyền MỌI thông tin đã có trong hội thoại về vị trí đó. ")
+          .append("Chỉ truyền thông tin người dùng nói ra hoặc đã đồng ý; TUYỆT ĐỐI không tự nghĩ ra số lượng, mức lương, lý do tuyển, cấp bậc, mô tả, yêu cầu. ")
+          .append("Chỉ tự viết mô tả/yêu cầu ứng viên khi người dùng nhờ viết giúp. ")
+          .append("Bạn KHÔNG đăng được tin tuyển dụng: chỉ tạo yêu cầu chờ duyệt, và KHÔNG BAO GIỜ được nói đã tạo, đã gửi hay đã đăng.\n");
         sb.append("4. THÔNG TIN ỨNG VIÊN VÀ TUYỂN DỤNG: Hệ thống CÓ LƯU HOÀN TOÀN ĐẦY ĐỦ HỌ TÊN, EMAIL, SĐT, VỊ TRÍ ỨNG TUYỂN CỦA TỪNG ỨNG VIÊN. KHÔNG BAO GIỜ ĐƯỢC NÓI HỆ THỐNG KHÔNG LƯU TÊN ỨNG VIÊN.\n");
         sb.append("5. Khi người dùng hỏi tên ứng viên mới nộp hồ sơ, danh sách ứng viên mới, ai nộp CV, hồ sơ tuyển dụng gần đây: BẮT BUỘC gọi hàm 'get_recent_applications' để lấy tên và thông tin thực tế từ CSDL.\n");
         sb.append("6. Khi người dùng tìm kiếm ứng viên theo tên/email/vị trí: BẮT BUỘC gọi hàm 'search_applications'.\n");
@@ -312,19 +327,28 @@ public class TelegramAiConversationService {
         p11.putArray("required").add("keyword");
 
         ObjectNode f12 = funcDecls.addObject();
-        f12.put("name", "create_job_posting");
-        f12.put("description", "Tao va dang bai tuyen dung moi thuc te vao CSDL he thong HRM. BAT BUOC goi ham nay khi nguoi dung yeu cau tao bai tuyen dung, dang tuyen dung, hoac day bai tuyen dung len he thong.");
+        f12.put("name", PREPARE_REQUISITION);
+        f12.put("description", "Soan ban nhap YEU CAU TUYEN DUNG tu thong tin nguoi dung da cung cap. Ham nay khong gui va khong dang tin: "
+                + "he thong hoi phan con thieu, roi cho nguoi dung xem lai va xac nhan. Bo trong truong nguoi dung chua noi.");
         ObjectNode p12 = f12.putObject("parameters");
         p12.put("type", "OBJECT");
         ObjectNode props12 = p12.putObject("properties");
-        props12.putObject("title").put("type", "STRING").put("description", "Ten/Tieu de vi tri tuyen dung (vi du: Nhan vien Kinh doanh, Nhan vien Nhan su)");
-        props12.putObject("departmentName").put("type", "STRING").put("description", "Ten phong ban tuyen dung (vi du: Kinh doanh, Nhan su, Ky thuat)");
-        props12.putObject("description").put("type", "STRING").put("description", "Mo ta chi tiet cong viec");
-        props12.putObject("requirements").put("type", "STRING").put("description", "Yeu cau cong viec (Kinh nghiem, ky nang, trinh do)");
-        props12.putObject("quyenLoi").put("type", "STRING").put("description", "Quyen loi ung vien");
-        props12.putObject("soLuongTuyen").put("type", "INTEGER").put("description", "So luong can tuyen");
-        props12.putObject("mucLuong").put("type", "STRING").put("description", "Muc luong (mac dinh Thoa thuan)");
-        p12.putArray("required").add("title").add("departmentName");
+        props12.putObject("title").put("type", "STRING").put("description", "Vi tri can tuyen (vi du: Ky su phan mem)");
+        props12.putObject("departmentName").put("type", "STRING").put("description", "Ten phong ban can tuyen");
+        props12.putObject("soLuong").put("type", "INTEGER").put("description", "So luong can tuyen");
+        props12.putObject("capBac").put("type", "STRING").put("description",
+                "Cấp bậc ứng viên, người dùng hay nói tắt là intern/junior/middle/senior. Chọn đúng một giá trị: Thực tập sinh (Intern), Nhân viên (Junior), Chuyên viên (Mid-level), Chuyên viên cao cấp (Senior), Quản lý (Manager), Giám đốc (Director)");
+        ObjectNode role12 = props12.putObject("targetRole").put("type", "STRING")
+                .put("description", "Chuc vu trong he thong, chi truyen khi tuyen truong phong hoac giam doc phong ban");
+        role12.putArray("enum").add("NHAN_VIEN").add("TRUONG_PHONG").add("GIAM_DOC_PHONG_BAN");
+        props12.putObject("description").put("type", "STRING").put("description", "Mo ta cong viec, tieng Viet co dau");
+        props12.putObject("requirements").put("type", "STRING").put("description", "Yeu cau ung vien, tieng Viet co dau");
+        props12.putObject("reason").put("type", "STRING").put("description", "Ly do tuyen dung nguoi dung neu ra");
+        props12.putObject("salaryMin").put("type", "INTEGER").put("description", "Luong toi thieu moi thang, don vi dong (vi du 15000000)");
+        props12.putObject("salaryMax").put("type", "INTEGER").put("description", "Luong toi da moi thang, don vi dong");
+        props12.putObject("salaryNegotiable").put("type", "BOOLEAN").put("description", "true khi nguoi dung noi luong thoa thuan");
+        props12.putObject("hinhThucLamViec").put("type", "STRING").put("description",
+                "Toàn thời gian (Full-time), Bán thời gian (Part-time), Làm việc từ xa (Remote), Linh hoạt (Hybrid)");
 
         return tools;
     }
@@ -579,60 +603,6 @@ public class TelegramAiConversationService {
                         item.put("trangThaiHoSo", app.getApprovalStatus() != null ? app.getApprovalStatus().name() : "N/A");
                     });
                 }
-                case "create_job_posting" -> {
-                    String title = args != null && args.has("title") ? args.get("title").asText().trim() : "";
-                    String deptName = args != null && args.has("departmentName") ? args.get("departmentName").asText().trim() : "";
-                    String desc = args != null && args.has("description") ? args.get("description").asText().trim() : "Mô tả công việc cho vị trí " + title;
-                    String reqs = args != null && args.has("requirements") ? args.get("requirements").asText().trim() : "Yêu cầu kinh nghiệm và kỹ năng phù hợp vị trí " + title;
-                    String benefits = args != null && args.has("quyenLoi") ? args.get("quyenLoi").asText().trim() : "Mức lương cạnh tranh, BHXH đầy đủ, chế độ đãi ngộ tốt";
-                    int quantity = (args != null && args.has("soLuongTuyen")) ? args.get("soLuongTuyen").asInt() : 1;
-                    String salary = (args != null && args.has("mucLuong")) ? args.get("mucLuong").asText() : "Thỏa thuận";
-
-                    if (title.isBlank()) {
-                        result.put("status", "error");
-                        result.put("message", "Tiêu đề vị trí tuyển dụng không được để trống.");
-                    } else {
-                        var dept = departmentRepository.findFirstByTenPhongContainingIgnoreCase(deptName).orElse(null);
-                        Long deptId = dept != null ? dept.getId() : null;
-
-                        String slugStr = toSlug(title) + "-" + System.currentTimeMillis();
-                        String defaultCriteriaJson = "{\"experience_min\":1,\"hard_skills\":[],\"soft_skills\":[],\"education\":\"Đại học\"}";
-
-                        JobPosting newJob = JobPosting.builder()
-                                .title(title)
-                                .description(desc)
-                                .requirements(reqs)
-                                .quyenLoi(benefits)
-                                .soLuongTuyen(quantity > 0 ? quantity : 1)
-                                .diaDiem("Trụ sở chính")
-                                .hinhThucLamViec("Toàn thời gian")
-                                .ngayBatDau(LocalDateTime.now())
-                                .hanNopHoSo(LocalDateTime.now().plusDays(30))
-                                .mucLuong(salary)
-                                .coThoaThuan(salary.toLowerCase().contains("thỏa thuận") || salary.toLowerCase().contains("thoa thuan"))
-                                .capBac("Nhân viên")
-                                .targetRole(Role.NHAN_VIEN)
-                                .departmentId(deptId)
-                                .status(JobPostingStatus.DRAFT)
-                                .slug(slugStr)
-                                .criteriaDefinition(defaultCriteriaJson)
-                                .build();
-
-                        JobPosting savedDraft = jobPostingRepository.save(newJob);
-                        JobPosting lockedJob = postingVersionLockService.lockInitialPair(savedDraft, 1L);
-                        lockedJob.setStatus(JobPostingStatus.OPEN);
-                        JobPosting savedOpenJob = jobPostingRepository.save(lockedJob);
-
-                        log.info("[TelegramAI] Da tao va mo tin tuyen dung thanh cong: ID={}, Title={}, Dept={}", savedOpenJob.getId(), savedOpenJob.getTitle(), deptId);
-
-                        result.put("status", "success");
-                        result.put("jobId", savedOpenJob.getId());
-                        result.put("title", savedOpenJob.getTitle());
-                        result.put("phongBan", dept != null ? dept.getTenPhong() : "Chưa phân công");
-                        result.put("trangThai", savedOpenJob.getStatus().name());
-                        result.put("message", "Đã tạo và đăng tin tuyển dụng thành công lên CSDL hệ thống với ID=" + savedOpenJob.getId());
-                    }
-                }
                 default -> {
                     result.put("status", "error");
                     result.put("message", "Ham khong ton tai: " + functionName);
@@ -644,13 +614,5 @@ public class TelegramAiConversationService {
             result.put("message", "Loi truy van DB: " + e.getMessage());
         }
         return result;
-    }
-
-    private String toSlug(String input) {
-        if (input == null) return "job";
-        String nowhitespace = WHITESPACE.matcher(input).replaceAll("-");
-        String normalized = Normalizer.normalize(nowhitespace, Normalizer.Form.NFD);
-        String slug = NONLATIN.matcher(normalized).replaceAll("");
-        return slug.toLowerCase(Locale.ENGLISH);
     }
 }
