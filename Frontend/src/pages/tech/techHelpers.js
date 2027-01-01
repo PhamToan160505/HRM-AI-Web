@@ -36,6 +36,30 @@ export const PROJECT_STATUS_CONFIG = {
   },
 };
 
+export const PROJECT_STATUS_SORT_ORDER = {
+  IN_PROGRESS: 0,
+  PLANNING: 1,
+  MAINTENANCE: 2,
+  PAUSED: 3,
+  COMPLETED: 4,
+};
+
+/**
+ * Sắp xếp dự án ưu tiên: Đang phát triển -> Lên kế hoạch -> Bảo trì -> Tạm dừng -> Hoàn thành.
+ * Trong cùng trạng thái ưu tiên dự án mới tạo trước (createdAt DESC, id DESC).
+ */
+export const sortProjectsByPriority = (projects = []) => {
+  return [...projects].sort((a, b) => {
+    const rankA = PROJECT_STATUS_SORT_ORDER[a?.status] ?? 99;
+    const rankB = PROJECT_STATUS_SORT_ORDER[b?.status] ?? 99;
+    if (rankA !== rankB) return rankA - rankB;
+    const timeA = a?.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const timeB = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
+    if (timeA !== timeB) return timeB - timeA;
+    return Number(b?.id || 0) - Number(a?.id || 0);
+  });
+};
+
 export const PROJECT_ROLE_LABELS = {
   TECH_LEAD: {
     label: 'Tech Lead (Trưởng nhóm kỹ thuật)',

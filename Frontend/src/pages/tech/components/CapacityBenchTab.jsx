@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Search,
   AlertTriangle,
@@ -22,6 +22,8 @@ import {
   ReferenceLine,
   Cell,
 } from 'recharts';
+import api from '../../../services/api';
+import TechPaginationFooter from './TechPaginationFooter';
 import { getShortEngineerName } from '../techHelpers';
 import TechPreboardingBanner from './TechPreboardingBanner';
 import TechOffboardingCheckModal from './TechOffboardingCheckModal';
@@ -64,8 +66,52 @@ export default function CapacityBenchTab({
   isReadOnly = false,
 }) {
   const [keyword, setKeyword] = useState('');
+  const [debouncedKeyword, setDebouncedKeyword] = useState('');
   const [capacityFilter, setCapacityFilter] = useState(''); // '' | 'bench' | 'full' | 'overloaded'
   const [offboardingTarget, setOffboardingTarget] = useState(null);
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(5);
+  const [pageData, setPageData] = useState(null);
+  const [pageLoading, setPageLoading] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedKeyword(keyword.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [keyword]);
+
+  useEffect(() => {
+    setPage(0);
+  }, [capacityFilter, debouncedKeyword, pageSize]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPageLoading(true);
+    api
+      .get('/api/tech/projects/bench/paginated', {
+        params: {
+          capacityFilter: capacityFilter || undefined,
+          keyword: debouncedKeyword || undefined,
+          page,
+          size: pageSize,
+        },
+      })
+      .then((res) => {
+        if (!cancelled && res.data?.data) {
+          setPageData(res.data.data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setPageLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [capacityFilter, debouncedKeyword, page, pageSize, benchUsers]);
+
+  const pageUsers = pageData?.content || [];
 
   const summary = useMemo(() => {
     const totalEngineers = benchUsers.length;
@@ -110,26 +156,6 @@ export default function CapacityBenchTab({
       };
     });
   }, [benchUsers]);
-
-  const filteredUsers = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
-    return benchUsers.filter((u) => {
-      const isOverloaded = (u.totalAllocation || 0) > 100 || u.isOverloaded;
-      const isAvailable = (u.availableCapacity || 0) > 0;
-      const isFull = (u.totalAllocation || 0) === 100;
-
-      if (capacityFilter === 'bench' && !isAvailable) return false;
-      if (capacityFilter === 'full' && !isFull) return false;
-      if (capacityFilter === 'overloaded' && !isOverloaded) return false;
-
-      if (!kw) return true;
-      const matchName = u.hoTen?.toLowerCase().includes(kw);
-      const matchEmail = u.email?.toLowerCase().includes(kw);
-      const matchRole = u.chucVu?.toLowerCase().includes(kw);
-      const matchProj = (u.activeProjectNames || []).some((p) => p.toLowerCase().includes(kw));
-      return matchName || matchEmail || matchRole || matchProj;
-    });
-  }, [benchUsers, keyword, capacityFilter]);
 
   return (
     <div className="space-y-5">
@@ -397,14 +423,14 @@ export default function CapacityBenchTab({
           </div>
         </div>
 
-        {filteredUsers.length === 0 ? (
+        {!pageLoading && pageUsers.length === 0 ? (
           <div className="py-12 px-6 text-center space-y-2">
             <Users size={34} className="mx-auto text-slate-300" />
             <p className="text-sm font-bold text-slate-700">Không tìm thấy kỹ sư phù hợp</p>
             <p className="text-xs text-slate-400">Vui lòng thử bỏ bộ lọc hoặc tìm từ khóa khác.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className={`overflow-x-auto transition-opacity ${pageLoading ? 'opacity-60' : 'opacity-100'}`}>
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -415,7 +441,7 @@ export default function CapacityBenchTab({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
-                {filteredUsers.map((user) => {
+                {pageUsers.map((user) => {
                   const isOverloaded = (user.totalAllocation || 0) > 100 || user.isOverloaded;
                   const isFull = (user.totalAllocation || 0) === 100;
                   const isAvailable = (user.availableCapacity || 0) > 0;
@@ -541,6 +567,19 @@ export default function CapacityBenchTab({
             </table>
           </div>
         )}
+
+        <TechPaginationFooter
+          pageData={pageData}
+          loading={pageLoading}
+          itemLabel="kỹ sư"
+          pageSizeOptions={[5, 10, 20]}
+          selectId="tech-bench-page-size"
+          onPageChange={setPage}
+          onPageSizeChange={(nextSize) => {
+            setPage(0);
+            setPageSize(nextSize);
+          }}
+        />
       </div>
 
       <TechOffboardingCheckModal

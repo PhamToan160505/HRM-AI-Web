@@ -12,6 +12,7 @@ import com.hrm.notification.service.NotificationService;
 import com.hrm.tech.dto.*;
 import com.hrm.tech.entity.ProjectRole;
 import com.hrm.tech.entity.ProjectStatus;
+import com.hrm.tech.entity.ProjectType;
 import com.hrm.tech.entity.TechProject;
 import com.hrm.tech.entity.TechProjectMember;
 import com.hrm.tech.entity.TechProjectMilestone;
@@ -56,10 +57,84 @@ public class TechProjectService {
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
+    private static final Comparator<TechProject> PROJECT_PRIORITY_COMPARATOR = Comparator
+            .comparingInt((TechProject p) -> statusSortRank(p.getStatus()))
+            .thenComparing(TechProject::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder()))
+            .thenComparing(TechProject::getId, Comparator.nullsLast(Comparator.reverseOrder()));
+
+    private static int statusSortRank(ProjectStatus status) {
+        if (status == null) return 99;
+        return switch (status) {
+            case IN_PROGRESS -> 0;
+            case PLANNING -> 1;
+            case MAINTENANCE -> 2;
+            case PAUSED -> 3;
+            case COMPLETED -> 4;
+        };
+    }
+
     @Transactional(readOnly = true)
     public List<TechProjectResponse> getAllProjects(ProjectStatus status, String keyword) {
-        List<TechProject> projects = projectRepository.searchProjects(status, keyword);
+        List<TechProject> projects = new ArrayList<>(projectRepository.searchProjects(status, keyword));
+        projects.sort(PROJECT_PRIORITY_COMPARATOR);
         return projects.stream().map(this::mapToProjectResponse).collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
+    public TechPageResponse<TechProjectResponse> getProjectsPaginated(
+            ProjectStatus status,
+            ProjectType projectType,
+            String keyword,
+            int page,
+            int size
+    ) {
+        String kw = keyword != null ? keyword.trim().toLowerCase() : "";
+        List<TechProjectResponse> all = getAllProjects(status, null);
+        List<TechProjectResponse> filtered = all.stream().filter(p -> {
+            if (projectType != null && p.getProjectType() != projectType) {
+                return false;
+            }
+            if (kw.isEmpty()) {
+                return true;
+            }
+            boolean matchName = p.getProjectName() != null && p.getProjectName().toLowerCase().contains(kw);
+            boolean matchCode = p.getProjectCode() != null && p.getProjectCode().toLowerCase().contains(kw);
+            boolean matchLead = p.getTechLeadName() != null && p.getTechLeadName().toLowerCase().contains(kw);
+            boolean matchTech = p.getTechStack() != null
+                    && p.getTechStack().stream().anyMatch(t -> t != null && t.toLowerCase().contains(kw));
+            return matchName || matchCode || matchLead || matchTech;
+        }).collect(Collectors.toList());
+        return TechPageResponse.of(filtered, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public TechPageResponse<TechBenchUserResponse> getBenchEngineersPaginated(
+            Long departmentId,
+            String capacityFilter,
+            String keyword,
+            int page,
+            int size
+    ) {
+        String filter = capacityFilter != null ? capacityFilter.trim().toLowerCase() : "";
+        String kw = keyword != null ? keyword.trim().toLowerCase() : "";
+        List<TechBenchUserResponse> all = getBenchEngineers(departmentId);
+        List<TechBenchUserResponse> filtered = all.stream().filter(u -> {
+            int alloc = u.getTotalAllocation() != null ? u.getTotalAllocation() : 0;
+            int avail = u.getAvailableCapacity() != null ? u.getAvailableCapacity() : 0;
+            boolean overloaded = alloc > 100 || Boolean.TRUE.equals(u.getIsOverloaded());
+            if ("bench".equals(filter) && avail <= 0) return false;
+            if ("full".equals(filter) && alloc != 100) return false;
+            if ("overloaded".equals(filter) && !overloaded) return false;
+            if (kw.isEmpty()) return true;
+            boolean matchName = u.getHoTen() != null && u.getHoTen().toLowerCase().contains(kw);
+            boolean matchEmail = u.getEmail() != null && u.getEmail().toLowerCase().contains(kw);
+            boolean matchRole = u.getChucVu() != null && u.getChucVu().toLowerCase().contains(kw);
+            boolean matchCode = u.getMaNhanVien() != null && u.getMaNhanVien().toLowerCase().contains(kw);
+            boolean matchProj = u.getActiveProjectNames() != null
+                    && u.getActiveProjectNames().stream().anyMatch(p -> p != null && p.toLowerCase().contains(kw));
+            return matchName || matchEmail || matchRole || matchCode || matchProj;
+        }).collect(Collectors.toList());
+        return TechPageResponse.of(filtered, page, size);
     }
 
     @Transactional(readOnly = true)
@@ -327,7 +402,8 @@ public class TechProjectService {
 
     @Transactional(readOnly = true)
     public List<TechProjectResponse> getMyProjects(Long currentUserId) {
-        List<TechProject> projects = projectRepository.findProjectsByMemberUserId(currentUserId);
+        List<TechProject> projects = new ArrayList<>(projectRepository.findProjectsByMemberUserId(currentUserId));
+        projects.sort(PROJECT_PRIORITY_COMPARATOR);
         return projects.stream().map(this::mapToProjectResponse).collect(Collectors.toList());
     }
 

@@ -37,6 +37,32 @@ public class TechMentorshipService {
     }
 
     @Transactional(readOnly = true)
+    public TechPageResponse<TechMentorshipProgramResponse> getDepartmentProgramsPaginated(
+            Long departmentId,
+            TechMentorshipStatus status,
+            String keyword,
+            int page,
+            int size
+    ) {
+        String kw = keyword != null ? keyword.trim().toLowerCase() : "";
+        List<TechMentorshipProgramResponse> all = getDepartmentPrograms(departmentId);
+        List<TechMentorshipProgramResponse> filtered = all.stream().filter(p -> {
+            if (status != null && p.getStatus() != status) {
+                return false;
+            }
+            if (kw.isEmpty()) {
+                return true;
+            }
+            boolean matchTitle = p.getProgramTitle() != null && p.getProgramTitle().toLowerCase().contains(kw);
+            boolean matchMentor = p.getMentorName() != null && p.getMentorName().toLowerCase().contains(kw);
+            boolean matchMentee = p.getMenteeName() != null && p.getMenteeName().toLowerCase().contains(kw);
+            boolean matchSkill = p.getFocusSkillName() != null && p.getFocusSkillName().toLowerCase().contains(kw);
+            return matchTitle || matchMentor || matchMentee || matchSkill;
+        }).collect(Collectors.toList());
+        return TechPageResponse.of(filtered, page, size);
+    }
+
+    @Transactional(readOnly = true)
     public List<TechMentorshipProgramResponse> getMyPrograms(Long userId) {
         return programRepository.findByMentorIdOrMenteeIdOrderByCreatedAtDesc(userId, userId)
                 .stream()

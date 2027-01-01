@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Search,
   CheckCircle2,
@@ -22,6 +22,7 @@ import {
   Tooltip,
 } from 'recharts';
 import api from '../../../services/api';
+import TechPaginationFooter from '../components/TechPaginationFooter';
 import { useToast } from '../../../components/common/Toast';
 import TechRadarChart from '../components/TechRadarChart';
 import {
@@ -68,9 +69,54 @@ export default function CeoCapabilityTab({
 
   // Matrix directory filter
   const [matrixKeyword, setMatrixKeyword] = useState('');
+  const [debouncedMatrixKeyword, setDebouncedMatrixKeyword] = useState('');
   const [verifiedOnlyView, setVerifiedOnlyView] = useState(false);
   const [benchOnlyView, setBenchOnlyView] = useState(false);
+  const [matrixPage, setMatrixPage] = useState(0);
+  const [matrixPageSize, setMatrixPageSize] = useState(5);
+  const [matrixPageData, setMatrixPageData] = useState(null);
+  const [matrixPageLoading, setMatrixPageLoading] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedMatrixKeyword(matrixKeyword.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [matrixKeyword]);
+
+  useEffect(() => {
+    setMatrixPage(0);
+  }, [verifiedOnlyView, benchOnlyView, debouncedMatrixKeyword, matrixPageSize]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setMatrixPageLoading(true);
+    api
+      .get('/api/tech/skills/matrix/paginated', {
+        params: {
+          verificationFilter: verifiedOnlyView ? 'verified' : 'all',
+          benchOnly: benchOnlyView,
+          keyword: debouncedMatrixKeyword || undefined,
+          page: matrixPage,
+          size: matrixPageSize,
+        },
+      })
+      .then((res) => {
+        if (!cancelled && res.data?.data) {
+          setMatrixPageData(res.data.data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setMatrixPageLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [verifiedOnlyView, benchOnlyView, debouncedMatrixKeyword, matrixPage, matrixPageSize, matrixData]);
+
+  const pageMatrix = matrixPageData?.content || [];
 
   const handleExportSkillsMatrix = async () => {
     try {
@@ -185,23 +231,6 @@ export default function CeoCapabilityTab({
     setStrictLevel(false);
     setMatchResults(null);
   };
-
-  const filteredMatrix = useMemo(() => {
-    const kw = matrixKeyword.trim().toLowerCase();
-    return matrixData.filter((profile) => {
-      if (benchOnlyView && (profile.availableCapacity || 0) <= 0) return false;
-      if (kw) {
-        const matchName = profile.hoTen?.toLowerCase().includes(kw);
-        const matchCode = profile.maNhanVien?.toLowerCase().includes(kw);
-        const matchRole = profile.chucVu?.toLowerCase().includes(kw);
-        const matchSkill = (profile.skills || []).some((s) =>
-          s.skillName?.toLowerCase().includes(kw)
-        );
-        if (!matchName && !matchCode && !matchRole && !matchSkill) return false;
-      }
-      return true;
-    });
-  }, [matrixData, matrixKeyword, benchOnlyView]);
 
   return (
     <div className="space-y-5">
@@ -592,13 +621,13 @@ export default function CeoCapabilityTab({
         </div>
 
         {/* List */}
-        {filteredMatrix.length === 0 ? (
+        {!matrixPageLoading && pageMatrix.length === 0 ? (
           <div className="p-12 text-center text-xs text-slate-400">
             Không tìm thấy kỹ sư nào khớp với tiêu chí lọc.
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
-            {filteredMatrix.map((profile) => {
+          <div className={`divide-y divide-slate-100 transition-opacity ${matrixPageLoading ? 'opacity-60' : 'opacity-100'}`}>
+            {pageMatrix.map((profile) => {
               const displayedSkills = sortSkillsByLevel(
                 verifiedOnlyView
                   ? (profile.skills || []).filter((s) => s.isVerified)
@@ -705,6 +734,19 @@ export default function CeoCapabilityTab({
             })}
           </div>
         )}
+
+        <TechPaginationFooter
+          pageData={matrixPageData}
+          loading={matrixPageLoading}
+          itemLabel="kỹ sư"
+          pageSizeOptions={[5, 10, 20]}
+          selectId="ceo-skills-matrix-page-size"
+          onPageChange={setMatrixPage}
+          onPageSizeChange={(nextSize) => {
+            setMatrixPage(0);
+            setMatrixPageSize(nextSize);
+          }}
+        />
       </div>
     </div>
   );

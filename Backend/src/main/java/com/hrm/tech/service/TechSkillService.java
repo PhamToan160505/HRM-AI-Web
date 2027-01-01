@@ -378,6 +378,45 @@ public class TechSkillService {
     }
 
     @Transactional(readOnly = true)
+    public TechPageResponse<TechProfileResponse> getSkillsMatrixPaginated(
+            Long departmentId,
+            String verificationFilter,
+            boolean benchOnly,
+            String keyword,
+            int page,
+            int size
+    ) {
+        String filter = verificationFilter != null ? verificationFilter.trim().toLowerCase() : "all";
+        String kw = keyword != null ? keyword.trim().toLowerCase() : "";
+        List<TechProfileResponse> all = getSkillsMatrix(departmentId);
+        List<TechProfileResponse> filtered = all.stream().filter(profile -> {
+            if (benchOnly && profile.getAvailableCapacity() <= 0) {
+                return false;
+            }
+            if ("pending".equals(filter)) {
+                boolean hasPending = profile.getSkills() != null
+                        && profile.getSkills().stream().anyMatch(s -> !Boolean.TRUE.equals(s.getIsVerified()));
+                if (!hasPending) return false;
+            } else if ("verified".equals(filter)) {
+                if (profile.getVerifiedSkills() <= 0) return false;
+            }
+            if (kw.isEmpty()) {
+                return true;
+            }
+            boolean matchName = profile.getHoTen() != null && profile.getHoTen().toLowerCase().contains(kw);
+            boolean matchEmail = profile.getEmail() != null && profile.getEmail().toLowerCase().contains(kw);
+            boolean matchRole = profile.getChucVu() != null && profile.getChucVu().toLowerCase().contains(kw);
+            boolean matchCode = profile.getMaNhanVien() != null && profile.getMaNhanVien().toLowerCase().contains(kw);
+            boolean matchSkill = profile.getSkills() != null
+                    && profile.getSkills().stream().anyMatch(s -> s.getSkillName() != null && s.getSkillName().toLowerCase().contains(kw));
+            boolean matchCert = profile.getCertificates() != null
+                    && profile.getCertificates().stream().anyMatch(c -> c.getCertificateName() != null && c.getCertificateName().toLowerCase().contains(kw));
+            return matchName || matchEmail || matchRole || matchCode || matchSkill || matchCert;
+        }).collect(Collectors.toList());
+        return TechPageResponse.of(filtered, page, size);
+    }
+
+    @Transactional(readOnly = true)
     public List<SkillMatchCandidateResponse> matchSkills(SkillMatchRequest req, Long departmentId) {
         List<User> engineers = getTechEngineers(departmentId);
         List<Long> targetSkillIds = req.getSkillIds() != null ? req.getSkillIds() : Collections.emptyList();
