@@ -52,6 +52,7 @@ import TechProjectListPage from './pages/tech/TechProjectListPage';
 import CeoTechProjectsPage from './pages/tech/ceo/CeoTechProjectsPage';
 import MyTechProjectsPage from './pages/tech/MyTechProjectsPage';
 import TechProjectDetailPage from './pages/tech/TechProjectDetailPage';
+import TechSprintBoardPage from './pages/tech/TechSprintBoardPage';
 import FinanceTechHubPage from './pages/finance/FinanceTechHubPage';
 import SalesRoute, { SalesRedirect } from './pages/sales/SalesRoute';
 
@@ -141,6 +142,7 @@ export default function App() {
             <Route path="finance-tech" element={<FinanceTechHubPage />} />
             <Route path="tech-projects" element={<CeoTechProjectsPage />} />
             <Route path="tech-projects/:id" element={<TechProjectDetailPage />} />
+            <Route path="tech-projects/:id/sprints/:sprintId" element={<TechSprintBoardPage />} />
             <Route path="profile" element={<ProfilePage />} />
             <Route path="chat" element={<GroupChatPage />} />
             <Route path="face-enroll" element={
@@ -164,6 +166,7 @@ export default function App() {
             <Route path="sales" element={<SalesRoute />} />
             <Route path="tech-projects" element={<RequireTechDepartment><TechProjectListPage /></RequireTechDepartment>} />
             <Route path="tech-projects/:id" element={<RequireTechDepartment><TechProjectDetailPage /></RequireTechDepartment>} />
+            <Route path="tech-projects/:id/sprints/:sprintId" element={<RequireTechDepartment><TechSprintBoardPage /></RequireTechDepartment>} />
             <Route path="employees" element={<EmployeeListPage />} />
             <Route path="lifecycle" element={<EmployeeLifecyclePage />} />
             <Route path="recruitment" element={<RecruitmentLayout />}>
@@ -211,6 +214,7 @@ export default function App() {
             <Route path="sales" element={<SalesRoute />} />
             <Route path="tech-projects" element={<RequireTechDepartment><TechProjectListPage /></RequireTechDepartment>} />
             <Route path="tech-projects/:id" element={<RequireTechDepartment><TechProjectDetailPage /></RequireTechDepartment>} />
+            <Route path="tech-projects/:id/sprints/:sprintId" element={<RequireTechDepartment><TechSprintBoardPage /></RequireTechDepartment>} />
             <Route path="employees" element={<EmployeeListPage />} />
             <Route path="lifecycle" element={<EmployeeLifecyclePage />} />
             <Route path="attendance" element={<ManagerAttendancePage />} />
@@ -266,6 +270,7 @@ export default function App() {
             <Route path="payroll" element={<PayrollViewPage />} />
             <Route path="my-projects" element={<RequireTechDepartment><MyTechProjectsPage /></RequireTechDepartment>} />
             <Route path="my-projects/:id" element={<RequireTechDepartment><TechProjectDetailPage /></RequireTechDepartment>} />
+            <Route path="my-projects/:id/sprints/:sprintId" element={<RequireTechDepartment><TechSprintBoardPage /></RequireTechDepartment>} />
             {/* Kế toán viên phòng Tài chính - Kế toán (role nhân viên) */}
             <Route path="finance-payroll" element={<PayrollPage />} />
             <Route path="finance-tech" element={<FinanceTechHubPage />} />
