@@ -13,8 +13,6 @@ import {
   Loader2,
   CheckCircle2,
   AlertTriangle,
-  Calendar,
-  Clock,
   Eye,
   Pencil,
   Trash2,
@@ -24,6 +22,7 @@ import { useToast } from '../../../components/common/Toast';
 import { formatDateVN } from '../techHelpers';
 import MentorshipCheckinModal from './MentorshipCheckinModal';
 import MentorshipDetailModal from './MentorshipDetailModal';
+import TechPaginationFooter from './TechPaginationFooter';
 
 const STATUS_CONFIG = {
   ACTIVE: {
@@ -49,6 +48,9 @@ export default function TechMentorshipPanel({
 }) {
   const toast = useToast();
   const [programs, setPrograms] = useState([]);
+  const [programsPageData, setProgramsPageData] = useState(null);
+  const [programPage, setProgramPage] = useState(0);
+  const [programPageSize, setProgramPageSize] = useState(4);
   const [loading, setLoading] = useState(false);
 
   // Smart suggestions modal
@@ -180,16 +182,23 @@ export default function TechMentorshipPanel({
     if (!departmentId) return;
     try {
       setLoading(true);
-      const res = await api.get(`/api/tech/mentorship/department/${departmentId}`);
-      if (res.data?.data) {
-        setPrograms(res.data.data);
+      const res = await api.get(`/api/tech/mentorship/department/${departmentId}/paginated`, {
+        params: { page: programPage, size: programPageSize },
+      });
+      const pageData = res.data?.data;
+      if (pageData) {
+        setProgramsPageData(pageData);
+        setPrograms(Array.isArray(pageData.content) ? pageData.content : []);
+      } else {
+        setProgramsPageData(null);
+        setPrograms([]);
       }
     } catch (err) {
       toast?.show('Lỗi', err.response?.data?.message || 'Không thể tải danh sách kèm cặp', 'error');
     } finally {
       setLoading(false);
     }
-  }, [departmentId, toast]);
+  }, [departmentId, programPage, programPageSize, toast]);
 
   const fetchMetadata = useCallback(async () => {
     try {
@@ -546,8 +555,9 @@ export default function TechMentorshipPanel({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {programs.map((prog) => {
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {programs.map((prog) => {
             const statusConf = STATUS_CONFIG[prog.status] || STATUS_CONFIG.ACTIVE;
             return (
               <div
@@ -709,6 +719,22 @@ export default function TechMentorshipPanel({
               </div>
             );
           })}
+          </div>
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+            <TechPaginationFooter
+              pageData={programsPageData}
+              loading={loading}
+              itemLabel="chương trình"
+              pageSizeOptions={[4, 8, 12]}
+              selectId="tech-mentorship-page-size"
+              onPageChange={setProgramPage}
+              onPageSizeChange={(n) => {
+                setProgramPage(0);
+                setProgramPageSize(n);
+              }}
+              className="border-t-0"
+            />
+          </div>
         </div>
       )}
 

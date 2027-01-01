@@ -287,3 +287,65 @@ DANH SÁCH TÍNH NĂNG ĐÃ HOÀN THÀNH:
   + Backend: AiAssistantMode, AiReplyResult, GeminiClientService, HrmAiFallbackService, ChatbotService, ChatController, ChatWebSocketController, GroupMessageRepository, ChatbotFallbackTest
   + Frontend: ChatWindow.jsx, ChatWidget.jsx
 --------------------------------------------------
+
+
+
+
+23. Nâng cấp Bảng Lộ trình Agile Scrum (Sprint -> Milestone -> Task) sang Luồng 2 Tầng & Giao diện Trello Board
+- Ngày hoàn thành: 2027-01-01 11:30
+- Mô tả: Nâng cấp toàn diện giao diện quản lý Sprint, Milestone và Task trên trang Chi tiết Dự án Công nghệ sang luồng 2 tầng rõ ràng (Danh sách thẻ Sprint -> Trang mới Bảng Trello từng Sprint) hiện đại, dễ nhìn và dễ quản lý:
+  + Tầng 1 — Danh sách các Sprint trên trang Chi tiết Dự án (ProjectSprintsBoard mode="overview"): Hiển thị lưới thẻ Sprint trực quan (mã SP-x, loại Hợp đồng gốc / Phát sinh CR, trạng thái, thanh tiến độ %, ngày công, số mốc/task, badge chờ duyệt, xem trước chip Milestone có màu nhận diện, nút Sửa/Xóa/Bàn giao KD khi đủ điều kiện, CTA "Mở bảng Trello ->").
+  + Tầng 2 — Trang mới chuyên biệt Bảng Trello từng Sprint (TechSprintBoardPage tại route /:role/tech-projects/:id/sprints/:sprintId và /employee/my-projects/:id/sprints/:sprintId): Có nút quay lại Chi tiết Dự án, breadcrumb mã/tên dự án, thanh chuyển nhanh giữa các Sprint cập nhật URL, popup Checklist DoD ngay trên trang, và đầy đủ dải thẻ Milestone ngang để lọc nhanh.
+  + Bố cục bảng Trello 4 cột chuẩn Quality Gate (Chờ làm · Đang làm · Chờ duyệt · Hoàn tất) với tổng giờ đã log / dự toán trên tiêu đề từng cột, nút "+ Thêm Task" ở chân cột Chờ làm, và cơ chế tự động thu gọn 3 cột trống bên trái khi Sprint hoàn tất 100% (mở rộng cột Hoàn tất thành lưới 2-3 cột gọn mắt, có nút chuyển "Mở đủ 4 cột").
+  + Tách bạch rõ vai trò trang Chi tiết dự án (theo dõi tiến độ & duyệt Quality Gate) với Tab Quản lý Task của kỹ sư: 3 cột Chờ làm / Đang làm / Hoàn tất khóa kéo-thả hoàn toàn; bỏ nút Bắt đầu / Gửi duyệt; chỉ riêng thẻ ở cột Chờ duyệt (IN_REVIEW) được cấp trên bấm nút Duyệt DONE / Trả sửa hoặc kéo sang Hoàn tất / Đang làm (bật Popup xác nhận duyệt / nhập lý do trả sửa, giữ nguyên nguyên tắc 4 mắt).
+  + Thanh công cụ lọc nhanh (tìm kiếm, lọc Avatar người phụ trách, độ ưu tiên, chip Cần duyệt / Quá hạn) và chuyển đổi chế độ Bảng Trello <-> Danh sách gọn (lưu localStorage).
+  + Bấm vào thẻ Task mở Popup Chi tiết Task kiểu Trello đầy đủ (mô tả, người phụ trách, tiến độ Worklog, lý do AI phân công, Link PR, nhận xét duyệt, nút Sửa/Xóa kèm cảnh báo tác động khi Sprint chưa khóa, và nút chuyển nhanh sang Tab Quản lý Task cá nhân cho kỹ sư).
+  + Đã gỡ bỏ hoàn toàn khối cũ "Mốc Tiến độ & Bàn giao" trên TechProjectDetailPage.jsx để loại bỏ trùng lặp và lỗi cộng dồn trọng số (VD: 600% / 100%), thống nhất quản lý 100% Milestone bên trong từng Sprint trên Bảng Trello.
+- Thành phần liên quan:
+  + Backend: Không thay đổi (tái sử dụng API /api/tech-sales/projects/{projectId}/sprints, /review, /tasks/{id}, /milestones/{id}/tasks/bulk-create)
+  + Frontend: TechSprintBoardPage.jsx, ProjectSprintsBoard.jsx, ProjectTrelloBoardView.jsx, ProjectTaskDetailModal.jsx, TechProjectDetailPage.jsx, App.jsx
+--------------------------------------------------
+
+
+
+
+24. Dọn Dự án Cũ (Không Sprint), Chuẩn hóa Thời hạn Hoàn thành & Đồng bộ DataSeeder Phòng Công nghệ
+- Ngày hoàn thành: 2027-01-01 12:05
+- Mô tả: Chuẩn hóa dữ liệu Phòng Công nghệ theo đúng quy trình Agile Scrum (Sprint -> Milestone -> DoD -> Task -> Worklog) và đồng bộ vào DataSeeder để mọi thành viên pull code về đều có dữ liệu thống nhất, hợp lý và không bị quá hạn:
+  + Xóa sạch các dự án mẫu cũ chưa áp dụng quy trình Sprint (PRJ-HRM-AI, PRJ-ECOMMERCE, PRJ-FINTECH) trên MySQL cục bộ lẫn trong DataSeeder (bảo vệ an toàn: chỉ xóa khi project chưa có Sprint nào trong tech_project_sprints, giữ nguyên 100% dự án PRJ-KD-2026-000001).
+  + Chuẩn hóa lại toàn bộ mốc thời gian Dự án 4 (PRJ-KD-2026-000001 — Thương mại điện tử Hoàng Long), 6 Sprints liền mạch (SP-1 đã nghiệm thu KH, SP-2 đang chạy qua hôm nay, SP-3..5 kế hoạch, CR-SP-6 phát sinh CR), 19 Milestones, 8 DoD, 21 Tasks (0 task quá hạn), 12 Worklogs (có worklog tháng hiện tại) và bổ sung Tài liệu Kiến trúc + Môi trường Staging + Nhật ký Deploy.
+  + Tạo TechDepartmentDataSeeder.java (idempotent 100%, dùng ngày tương đối theo LocalDate.now(Asia/Ho_Chi_Minh)) và tích hợp vào DataSeeder.java cùng việc bổ sung kỹ sư Backend dự phòng dev_bao@hrm.vn (không tạo trùng khi đã có lehuutuongpc3467@gmail.com) và seed kỹ năng/chứng chỉ theo từng kỹ sư.
+- Thành phần liên quan:
+  + Backend: TechDepartmentDataSeeder.java, DataSeeder.java
+  + Database: hrm_db (tech_projects, tech_project_members, tech_project_sprints, tech_project_milestones, tech_milestone_dod_items, tech_milestone_tasks, tech_worklogs, tech_project_documents, tech_project_environments, tech_deployment_logs, tech_mentorship_programs)
+--------------------------------------------------
+
+
+
+
+25. Phân trang Backend toàn diện cho tất cả danh sách trong Tab Dự án Công nghệ & Ưu tiên sắp xếp Dự án
+- Ngày hoàn thành: 2027-01-01 13:20
+- Mô tả: Triển khai phân trang phía Backend thống nhất (cấu trúc `TechPageResponse<T>` tương thích Spring `Page`: content, number, size, totalElements, totalPages, first, last) cho toàn bộ các danh sách trong Tab Dự án Công nghệ trên cả giao diện Trưởng phòng / Giám đốc Công nghệ và CEO, đồng thời giữ nguyên 100% các API cũ phục vụ KPI, biểu đồ Recharts, dropdown và AI Chatbot. Đồng bộ sắp xếp ưu tiên danh sách dự án ở cả Backend lẫn Frontend (`IN_PROGRESS -> PLANNING -> MAINTENANCE -> PAUSED -> COMPLETED`, cùng trạng thái xếp theo `createdAt DESC, id DESC`).
+  + Danh mục Dự án (Portfolio): `GET /api/tech/projects/paginated` hỗ trợ lọc `status`, `projectType`, `keyword` (tên, mã, công nghệ, Tech Lead), phân trang mặc định 4/trang (chọn 4/6/10/20).
+  + Công suất & Bench: `GET /api/tech/projects/bench/paginated` hỗ trợ lọc `capacityFilter` (`bench`/`full`/`overloaded`) và `keyword`, phân trang mặc định 5/trang (chọn 5/10/20).
+  + Ma trận Năng lực (Skills Matrix): `GET /api/tech/skills/matrix/paginated` hỗ trợ lọc `verificationFilter`, `benchOnly`, `keyword`, phân trang mặc định 5/trang (chọn 5/10/20).
+  + Chương trình Kèm cặp 1-1 (Mentorship): `GET /api/tech/mentorship/department/{departmentId}/paginated` hỗ trợ lọc `status`, `keyword`, phân trang mặc định 4/trang (chọn 4/8/12).
+  + Giờ công & Hiệu suất (`GET /api/tech/worklogs/paginated`) và Đánh giá & Nâng bậc (`GET /api/tech/reviews/paginated`): Tiếp tục duy trì phân trang Backend sẵn có.
+  + Frontend: Bổ sung component thanh phân trang dùng chung `TechPaginationFooter.jsx` (hiển thị tổng bản ghi, chọn số dòng/trang, nút Trước/Sau và dải số trang rút gọn) và tích hợp đồng bộ vào 7 component danh sách.
+- Thành phần liên quan:
+  + Backend: TechPageResponse.java, TechProjectService.java, TechProjectController.java, TechSkillService.java, TechSkillController.java, TechMentorshipService.java, TechMentorshipController.java, TechPaginationServiceTest.java
+  + Frontend: TechPaginationFooter.jsx, ProjectsPortfolioTab.jsx, CeoPortfolioTab.jsx, CapacityBenchTab.jsx, CeoCapacityBenchTab.jsx, SkillsMatrixTab.jsx, CeoCapabilityTab.jsx, TechMentorshipPanel.jsx, techHelpers.js, MyTechProjectsPage.jsx
+--------------------------------------------------
+
+
+
+
+26. Đồng bộ Toàn bộ Dữ liệu Demo Phòng Công nghệ & Bàn giao Kinh doanh vào DataSeeder
+- Ngày hoàn thành: 2027-01-01 14:25
+- Mô tả: Đưa toàn bộ dữ liệu demo đã kiểm thử của Tab Dự án Công nghệ (9 kỹ sư, 5 dự án đủ 5 trạng thái) và Tab Bàn giao Kinh doanh (chuỗi 1-1 Báo giá -> Thẩm định kỹ thuật -> Hợp đồng CONFIRMED + Chữ ký + Lịch sử -> Phiếu bàn giao ACCEPTED + 1 Báo giá chờ thẩm định) vào hệ thống DataSeeder để mọi thành viên pull code về đều có dữ liệu đồng bộ, tự động tính ngày tương đối theo thời điểm chạy (`LocalDate.now(Asia/Ho_Chi_Minh)`), idempotent 100% và tuân thủ đầy đủ các trigger immutable `trg_sales_*`:
+  + Bổ sung 5 kỹ sư Phòng Công nghệ (`dev_quan@hrm.vn`, `mobile_vy@hrm.vn`, `devops_tuan@hrm.vn`, `design_khanh@hrm.vn`, `dev_ngocanh@hrm.vn`, mã `02000006`..`02000010`, mật khẩu `Admin@123`) kèm hồ sơ Skills Matrix, chứng chỉ quốc tế (có 1 chứng chỉ Terraform sắp hết hạn sau 18 ngày và 2 kỹ năng chờ duyệt) và tự động thêm vào nhóm chat Phòng Công nghệ.
+  + Tạo mới `TechSalesHandoverDemoSeeder.java` đồng bộ 4 dự án mở rộng đầy đủ Sprint, Milestone, DoD, Task (gồm 2 task `IN_REVIEW` trên SP-2 của dự án Bảo trì An Phát trải đủ 4 cột Trello), Worklog, Docs, Environments & Deploy Logs: `PRJ-ERP-2027-001` (`PLANNING`), `PRJ-MOB-2026-002` (`MAINTENANCE`), `PRJ-SAAS-2026-003` (`COMPLETED`, thành viên inactive giải phóng Bench), `PRJ-AI-2026-004` (`PAUSED`, `INTERNAL`).
+  + Nâng cấp `TechDepartmentDataSeeder.java` và `TechSalesHandoverDemoSeeder.java` để đồng bộ đầy đủ chuỗi thương mại & bàn giao cho cả 4/4 dự án Khách hàng (`KD-2026-000001` Hoàng Long `48.40` MD, `KD-2026-000002` Minh Tâm `45.00` MD, `KD-2026-000003` An Phát `40.00` MD, `KD-2026-000004` GreenTech `28.00` MD), thêm 1 báo giá chờ thẩm định `[DEMO-KD] CRM An Phát` v2 (`PENDING_TECHNICAL`, còn hạn 30 ngày) và cập nhật `sales_contract_sequences`.
+- Thành phần liên quan:
+  + Backend: DataSeeder.java, TechDepartmentDataSeeder.java, TechSalesHandoverDemoSeeder.java
+--------------------------------------------------

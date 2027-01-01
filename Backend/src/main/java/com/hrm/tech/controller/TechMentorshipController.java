@@ -3,6 +3,7 @@ package com.hrm.tech.controller;
 import com.hrm.exception.ApiResponse;
 import com.hrm.security.CustomUserDetails;
 import com.hrm.tech.dto.*;
+import com.hrm.tech.entity.TechMentorshipStatus;
 import com.hrm.tech.service.TechMentorshipService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +26,18 @@ public class TechMentorshipController {
     public ResponseEntity<ApiResponse<List<TechMentorshipProgramResponse>>> getDepartmentPrograms(
             @PathVariable Long departmentId) {
         return ResponseEntity.ok(ApiResponse.ok(mentorshipService.getDepartmentPrograms(departmentId)));
+    }
+
+    @GetMapping("/department/{departmentId}/paginated")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechManager(principal)")
+    public ResponseEntity<ApiResponse<TechPageResponse<TechMentorshipProgramResponse>>> getDepartmentProgramsPaginated(
+            @PathVariable Long departmentId,
+            @RequestParam(required = false) TechMentorshipStatus status,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "4") int size) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                mentorshipService.getDepartmentProgramsPaginated(departmentId, status, keyword, page, size)));
     }
 
     @GetMapping("/my-programs")

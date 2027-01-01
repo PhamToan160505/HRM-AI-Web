@@ -45,6 +45,22 @@ public class TechSkillController {
         return ResponseEntity.ok(ApiResponse.ok(techSkillService.getSkillsMatrix(deptId)));
     }
 
+    @GetMapping("/matrix/paginated")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechManager(principal)")
+    public ResponseEntity<ApiResponse<TechPageResponse<TechProfileResponse>>> getSkillsMatrixPaginated(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @RequestParam(required = false, defaultValue = "all") String verificationFilter,
+            @RequestParam(required = false, defaultValue = "false") boolean benchOnly,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "5") int size) {
+        Long deptId = (userDetails.getRole() == Role.CEO || userDetails.getRole() == Role.ADMIN)
+                ? null
+                : userDetails.getDepartmentId();
+        return ResponseEntity.ok(ApiResponse.ok(
+                techSkillService.getSkillsMatrixPaginated(deptId, verificationFilter, benchOnly, keyword, page, size)));
+    }
+
     @GetMapping("/my-profile")
     public ResponseEntity<ApiResponse<TechProfileResponse>> getMyProfile(
             @AuthenticationPrincipal CustomUserDetails userDetails) {

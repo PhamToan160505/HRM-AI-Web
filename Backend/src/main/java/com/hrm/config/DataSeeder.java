@@ -37,13 +37,11 @@ public class DataSeeder implements CommandLineRunner {
     private final DepartmentRepository departmentRepository;
     private final PasswordEncoder passwordEncoder;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
-    private final TechProjectRepository techProjectRepository;
-    private final TechProjectMemberRepository techProjectMemberRepository;
+    private final TechDepartmentDataSeeder techDepartmentDataSeeder;
+    private final TechSalesHandoverDemoSeeder techSalesHandoverDemoSeeder;
     private final TechSkillRepository techSkillRepository;
     private final UserTechSkillRepository userTechSkillRepository;
     private final UserTechCertificateRepository userTechCertificateRepository;
-    private final TechProjectMilestoneRepository techProjectMilestoneRepository;
-    private final TechWorklogRepository techWorklogRepository;
     private final TechEvaluationCycleRepository techEvaluationCycleRepository;
     private final TechPerformanceReviewRepository techPerformanceReviewRepository;
     private final TechCareerEventRepository techCareerEventRepository;
@@ -60,11 +58,12 @@ public class DataSeeder implements CommandLineRunner {
         seedUsers();
         migrateMaNhanVien();
         updateDemoMaNhanVien();
-        seedTechProjects();
-        seedTechSkillsAndCertificates();
-        seedTechMilestonesAndWorklogs();
-        seedTechPerformanceAndCertificates();
         seedSalesDemoData();
+        techDepartmentDataSeeder.cleanupLegacyNonSprintSeedProjects();
+        seedTechSkillsAndCertificates();
+        techDepartmentDataSeeder.seedTechAgileDemoData();
+        techSalesHandoverDemoSeeder.seedExtendedTechAndSalesDemoData();
+        seedTechPerformanceAndCertificates();
     }
 
     private void migrateApplicationsTable() {
@@ -301,6 +300,34 @@ public class DataSeeder implements CommandLineRunner {
             log.info("[Seed] Tạo tài khoản: tester_hung@hrm.vn");
         }
 
+        // 9b. Backend Engineer (Trần Quốc Bảo) — chỉ tạo khi chưa có cả dev_bao@hrm.vn lẫn lehuutuongpc3467@gmail.com
+        if (!userRepository.existsByEmail("dev_bao@hrm.vn")
+                && !userRepository.existsByEmail("lehuutuongpc3467@gmail.com")) {
+            User devBao = User.builder()
+                    .hoTen("TRẦN QUỐC BẢO")
+                    .email("dev_bao@hrm.vn")
+                    .passwordHash(hashedPassword)
+                    .role(Role.NHAN_VIEN)
+                    .departmentId(congNgheDeptId)
+                    .chucVu("Kỹ sư Java")
+                    .active(true)
+                    .build();
+            userRepository.save(devBao);
+            log.info("[Seed] Tạo tài khoản: dev_bao@hrm.vn (Backend Engineer, phòng Công nghệ)");
+        }
+
+        // 9c. 5 kỹ sư mở rộng Phòng Công nghệ phục vụ demo đủ 5 trạng thái dự án & Bench
+        seedTechEngineerIfAbsent("dev_quan@hrm.vn", "Lê Minh Quân", "Senior Fullstack & Tech Lead",
+                "0901000206", 34_000_000.0, 3_500_000.0, 0, hashedPassword, congNgheDeptId);
+        seedTechEngineerIfAbsent("mobile_vy@hrm.vn", "Võ Thảo Vy", "Senior Mobile Developer",
+                "0901000207", 30_000_000.0, 2_500_000.0, 0, hashedPassword, congNgheDeptId);
+        seedTechEngineerIfAbsent("devops_tuan@hrm.vn", "Bùi Anh Tuấn", "DevOps & Cloud Engineer",
+                "0901000208", 32_000_000.0, 3_000_000.0, 1, hashedPassword, congNgheDeptId);
+        seedTechEngineerIfAbsent("design_khanh@hrm.vn", "Hoàng Gia Khánh", "Senior UI/UX Designer",
+                "0901000209", 26_000_000.0, 2_000_000.0, 0, hashedPassword, congNgheDeptId);
+        seedTechEngineerIfAbsent("dev_ngocanh@hrm.vn", "Nguyễn Thị Ngọc Anh", "Backend Go & Python Engineer",
+                "0901000210", 28_000_000.0, 2_000_000.0, 0, hashedPassword, congNgheDeptId);
+
         // 10. Phòng Tài chính - Kế toán
         Long taiChinhDeptId = departmentRepository.findByTenPhong("Tài chính - Kế toán")
                 .map(Department::getId)
@@ -459,6 +486,12 @@ public class DataSeeder implements CommandLineRunner {
         assignDemoMaNhanVien("dev_nam@hrm.vn", "02000002");
         assignDemoMaNhanVien("dev_lan@hrm.vn", "02000003");
         assignDemoMaNhanVien("tester_hung@hrm.vn", "02000004");
+        assignDemoMaNhanVien("dev_bao@hrm.vn", "02000005");
+        assignDemoMaNhanVien("dev_quan@hrm.vn", "02000006");
+        assignDemoMaNhanVien("mobile_vy@hrm.vn", "02000007");
+        assignDemoMaNhanVien("devops_tuan@hrm.vn", "02000008");
+        assignDemoMaNhanVien("design_khanh@hrm.vn", "02000009");
+        assignDemoMaNhanVien("dev_ngocanh@hrm.vn", "02000010");
         assignDemoMaNhanVien("giamdoc_tc@hrm.vn", "88000003");
         assignDemoMaNhanVien("ketoantruong@hrm.vn", "03000001");
         assignDemoMaNhanVien("ketoan@hrm.vn", "03000002");
@@ -485,163 +518,236 @@ public class DataSeeder implements CommandLineRunner {
         });
     }
 
-    private void seedTechProjects() {
-        if (techProjectRepository.count() > 0) {
-            return;
-        }
-
-        User creator = userRepository.findByEmail("giamdocphong@hrm.vn")
-                .or(() -> userRepository.findByEmail("ceo@hrm.vn"))
-                .orElse(null);
-
-        if (creator == null)
-            return;
-
-        User devNam = userRepository.findByEmail("dev_nam@hrm.vn").orElse(null);
-        User devLan = userRepository.findByEmail("dev_lan@hrm.vn").orElse(null);
-        User testerHung = userRepository.findByEmail("tester_hung@hrm.vn").orElse(null);
-
-        // Dự án 1: HRM AI System
-        TechProject hrmPrj = TechProject.builder()
-                .projectCode("PRJ-HRM-AI")
-                .projectName("Hệ thống Quản trị Nhân sự HRM AI")
-                .projectType(ProjectType.INTERNAL)
-                .status(ProjectStatus.IN_PROGRESS)
-                .techStack("[\"Java\", \"Spring Boot 3\", \"React 19\", \"MySQL\", \"Redis\", \"Docker\"]")
-                .startDate(java.time.LocalDate.now().minusMonths(2))
-                .endDate(java.time.LocalDate.now().plusMonths(4))
-                .gitRepoUrl("https://github.com/company/hrm-ai")
-                .jiraUrl("https://jira.company.com/browse/HRM")
-                .figmaUrl("https://figma.com/file/hrm-ui")
-                .description(
-                        "Số hóa toàn diện vòng đời nhân sự, tuyển dụng thông minh bằng AI, chấm công và quản lý dự án công nghệ.")
-                .createdBy(creator.getId())
-                .build();
-        hrmPrj = techProjectRepository.save(hrmPrj);
-
-        if (devNam != null) {
-            techProjectMemberRepository.save(TechProjectMember.builder()
-                    .project(hrmPrj)
-                    .userId(devNam.getId())
-                    .projectRole(ProjectRole.TECH_LEAD)
-                    .allocationPercent(70)
-                    .joinedAt(java.time.LocalDate.now().minusMonths(2))
-                    .isActive(true)
-                    .build());
-        }
-        if (devLan != null) {
-            techProjectMemberRepository.save(TechProjectMember.builder()
-                    .project(hrmPrj)
-                    .userId(devLan.getId())
-                    .projectRole(ProjectRole.FRONTEND_DEV)
-                    .allocationPercent(100)
-                    .joinedAt(java.time.LocalDate.now().minusMonths(2))
-                    .isActive(true)
-                    .build());
-        }
-        if (testerHung != null) {
-            techProjectMemberRepository.save(TechProjectMember.builder()
-                    .project(hrmPrj)
-                    .userId(testerHung.getId())
-                    .projectRole(ProjectRole.QA_TESTER)
-                    .allocationPercent(50)
-                    .joinedAt(java.time.LocalDate.now().minusMonths(1))
-                    .isActive(true)
-                    .build());
-        }
-
-        // Dự án 2: E-Commerce Platform
-        TechProject ecomPrj = TechProject.builder()
-                .projectCode("PRJ-ECOMMERCE")
-                .projectName("Nền tảng Thương mại Điện tử B2C")
-                .projectType(ProjectType.CLIENT)
-                .status(ProjectStatus.PLANNING)
-                .techStack("[\"NodeJS\", \"NestJS\", \"Next.js\", \"PostgreSQL\", \"Tailwind CSS\"]")
-                .startDate(java.time.LocalDate.now().minusWeeks(1))
-                .endDate(java.time.LocalDate.now().plusMonths(6))
-                .gitRepoUrl("https://github.com/company/ecom-b2c")
-                .jiraUrl("https://jira.company.com/browse/ECOM")
-                .description("Hệ thống bán hàng trực tuyến tích hợp thanh toán VnPay, quản lý kho và giao vận tự động.")
-                .createdBy(creator.getId())
-                .build();
-        ecomPrj = techProjectRepository.save(ecomPrj);
-
-        if (devNam != null) {
-            techProjectMemberRepository.save(TechProjectMember.builder()
-                    .project(ecomPrj)
-                    .userId(devNam.getId())
-                    .projectRole(ProjectRole.BACKEND_DEV)
-                    .allocationPercent(30)
-                    .joinedAt(java.time.LocalDate.now().minusWeeks(1))
-                    .isActive(true)
-                    .build());
-        }
-
-        log.info("[Seed] Đã khởi tạo 2 dự án công nghệ mẫu: PRJ-HRM-AI và PRJ-ECOMMERCE kèm phân bổ thành viên.");
-    }
-
     private void seedTechSkillsAndCertificates() {
-        if (userTechSkillRepository.count() > 0) return;
-
         User devNam = userRepository.findByEmail("dev_nam@hrm.vn").orElse(null);
         User devLan = userRepository.findByEmail("dev_lan@hrm.vn").orElse(null);
         User testerHung = userRepository.findByEmail("tester_hung@hrm.vn").orElse(null);
+        User devBao = userRepository.findByEmail("lehuutuongpc3467@gmail.com")
+                .or(() -> userRepository.findByEmail("dev_bao@hrm.vn"))
+                .orElse(null);
         User tpKt = userRepository.findByEmail("truongphong_kt@hrm.vn").orElse(null);
         Long verifierId = tpKt != null ? tpKt.getId() : null;
 
         // Dev Nam
         if (devNam != null) {
-            addSkillIfPresent(devNam.getId(), "Java", ProficiencyLevel.SENIOR, 5.0, true, verifierId, "Hệ thống Quản trị Nhân sự HRM AI");
-            addSkillIfPresent(devNam.getId(), "Spring Boot", ProficiencyLevel.SENIOR, 4.5, true, verifierId, "Core Architecture HRM AI");
-            addSkillIfPresent(devNam.getId(), "Docker", ProficiencyLevel.MIDDLE, 3.0, true, verifierId, "Containerized CI/CD");
-            addSkillIfPresent(devNam.getId(), "MySQL", ProficiencyLevel.SENIOR, 4.0, true, verifierId, "Database schema & query tuning");
-            addSkillIfPresent(devNam.getId(), "Microservices Architecture", ProficiencyLevel.MIDDLE, 2.0, false, null, "R&D Prototype");
-
-            userTechCertificateRepository.save(UserTechCertificate.builder()
-                    .userId(devNam.getId())
-                    .certificateName("Oracle Certified Professional: Java SE 17 Developer")
-                    .issuingOrganization("Oracle Corporation")
-                    .issueDate(java.time.LocalDate.now().minusYears(1))
-                    .credentialId("OCP-JAVA-17-9824")
-                    .credentialUrl("https://www.credly.com/org/oracle")
-                    .build());
+            if (userTechSkillRepository.findByUserId(devNam.getId()).isEmpty()) {
+                addSkillIfPresent(devNam.getId(), "Java", ProficiencyLevel.SENIOR, 5.0, true, verifierId, "Thương mại điện tử Hoàng Long");
+                addSkillIfPresent(devNam.getId(), "Spring Boot", ProficiencyLevel.SENIOR, 4.5, true, verifierId, "Core Architecture — Hoàng Long");
+                addSkillIfPresent(devNam.getId(), "Docker", ProficiencyLevel.MIDDLE, 3.0, true, verifierId, "Containerized CI/CD — Staging");
+                addSkillIfPresent(devNam.getId(), "MySQL", ProficiencyLevel.SENIOR, 4.0, true, verifierId, "Database schema & query tuning");
+                addSkillIfPresent(devNam.getId(), "Microservices Architecture", ProficiencyLevel.MIDDLE, 2.0, false, null, "R&D Prototype");
+            }
+            if (userTechCertificateRepository.findByUserIdOrderByIssueDateDesc(devNam.getId()).isEmpty()) {
+                userTechCertificateRepository.save(UserTechCertificate.builder()
+                        .userId(devNam.getId())
+                        .certificateName("Oracle Certified Professional: Java SE 17 Developer")
+                        .issuingOrganization("Oracle Corporation")
+                        .issueDate(java.time.LocalDate.now().minusYears(1))
+                        .credentialId("OCP-JAVA-17-9824")
+                        .credentialUrl("https://www.credly.com/org/oracle")
+                        .build());
+            }
         }
 
         // Dev Lan
         if (devLan != null) {
-            addSkillIfPresent(devLan.getId(), "React", ProficiencyLevel.MIDDLE, 3.0, true, verifierId, "HRM AI Admin Portal");
-            addSkillIfPresent(devLan.getId(), "TypeScript", ProficiencyLevel.MIDDLE, 2.5, true, verifierId, "Type-safe UI components");
-            addSkillIfPresent(devLan.getId(), "Tailwind CSS", ProficiencyLevel.SENIOR, 3.5, true, verifierId, "Design System & UI Components");
-            addSkillIfPresent(devLan.getId(), "Next.js", ProficiencyLevel.JUNIOR, 1.0, false, null, "E-Commerce Frontend");
-
-            userTechCertificateRepository.save(UserTechCertificate.builder()
-                    .userId(devLan.getId())
-                    .certificateName("Meta Certified Front-End Developer")
-                    .issuingOrganization("Meta / Coursera")
-                    .issueDate(java.time.LocalDate.now().minusMonths(8))
-                    .credentialId("META-FE-7741")
-                    .credentialUrl("https://www.coursera.org/verify/professional-cert")
-                    .build());
+            if (userTechSkillRepository.findByUserId(devLan.getId()).isEmpty()) {
+                addSkillIfPresent(devLan.getId(), "React", ProficiencyLevel.MIDDLE, 3.0, true, verifierId, "Thương mại điện tử Hoàng Long Portal");
+                addSkillIfPresent(devLan.getId(), "TypeScript", ProficiencyLevel.MIDDLE, 2.5, true, verifierId, "Type-safe UI components");
+                addSkillIfPresent(devLan.getId(), "Tailwind CSS", ProficiencyLevel.SENIOR, 3.5, true, verifierId, "Design System & UI Components");
+                addSkillIfPresent(devLan.getId(), "Next.js", ProficiencyLevel.JUNIOR, 1.0, false, null, "Public Portal SEO");
+            }
+            if (userTechCertificateRepository.findByUserIdOrderByIssueDateDesc(devLan.getId()).isEmpty()) {
+                userTechCertificateRepository.save(UserTechCertificate.builder()
+                        .userId(devLan.getId())
+                        .certificateName("Meta Certified Front-End Developer")
+                        .issuingOrganization("Meta / Coursera")
+                        .issueDate(java.time.LocalDate.now().minusMonths(8))
+                        .credentialId("META-FE-7741")
+                        .credentialUrl("https://www.coursera.org/verify/professional-cert")
+                        .build());
+            }
         }
 
         // Tester Hung
         if (testerHung != null) {
-            addSkillIfPresent(testerHung.getId(), "Automation Testing", ProficiencyLevel.MIDDLE, 3.0, true, verifierId, "Selenium & Playwright Automation Suite");
-            addSkillIfPresent(testerHung.getId(), "Manual Testing", ProficiencyLevel.SENIOR, 4.5, true, verifierId, "UAT & Performance Testing");
-            addSkillIfPresent(testerHung.getId(), "API Testing (Postman)", ProficiencyLevel.MIDDLE, 2.5, true, verifierId, "Integration API testing");
-            addSkillIfPresent(testerHung.getId(), "Python", ProficiencyLevel.JUNIOR, 1.0, false, null, "Automation test scripting");
-
-            userTechCertificateRepository.save(UserTechCertificate.builder()
-                    .userId(testerHung.getId())
-                    .certificateName("ISTQB Certified Tester Foundation Level (CTFL)")
-                    .issuingOrganization("ISTQB - International Software Testing Qualifications Board")
-                    .issueDate(java.time.LocalDate.now().minusYears(2))
-                    .credentialId("ISTQB-CTFL-5510")
-                    .credentialUrl("https://www.istqb.org")
-                    .build());
+            if (userTechSkillRepository.findByUserId(testerHung.getId()).isEmpty()) {
+                addSkillIfPresent(testerHung.getId(), "Automation Testing", ProficiencyLevel.MIDDLE, 3.0, true, verifierId, "Playwright E2E Suite — Hoàng Long");
+                addSkillIfPresent(testerHung.getId(), "Manual Testing", ProficiencyLevel.SENIOR, 4.5, true, verifierId, "UAT & Performance Testing");
+                addSkillIfPresent(testerHung.getId(), "API Testing (Postman)", ProficiencyLevel.MIDDLE, 2.5, true, verifierId, "Integration API testing");
+                addSkillIfPresent(testerHung.getId(), "Python", ProficiencyLevel.JUNIOR, 1.0, false, null, "Automation test scripting");
+            }
+            if (userTechCertificateRepository.findByUserIdOrderByIssueDateDesc(testerHung.getId()).isEmpty()) {
+                userTechCertificateRepository.save(UserTechCertificate.builder()
+                        .userId(testerHung.getId())
+                        .certificateName("ISTQB Certified Tester Foundation Level (CTFL)")
+                        .issuingOrganization("ISTQB - International Software Testing Qualifications Board")
+                        .issueDate(java.time.LocalDate.now().minusYears(2))
+                        .credentialId("ISTQB-CTFL-5510")
+                        .credentialUrl("https://www.istqb.org")
+                        .build());
+            }
         }
 
-        log.info("[Seed] Đã khởi tạo hồ sơ kỹ năng (Skills Matrix) và chứng chỉ mẫu cho kỹ sư phòng Công nghệ.");
+        // Dev Bao
+        if (devBao != null && userTechSkillRepository.findByUserId(devBao.getId()).isEmpty()) {
+            addSkillIfPresent(devBao.getId(), "Java", ProficiencyLevel.MIDDLE, 3.0, true, verifierId, "Thương mại điện tử Hoàng Long");
+            addSkillIfPresent(devBao.getId(), "Spring Boot", ProficiencyLevel.MIDDLE, 2.5, true, verifierId, "REST API & SSO — Hoàng Long");
+            addSkillIfPresent(devBao.getId(), "MySQL", ProficiencyLevel.MIDDLE, 2.5, true, verifierId, "Flyway Migration & CMS Schema");
+            addSkillIfPresent(devBao.getId(), "Docker", ProficiencyLevel.JUNIOR, 1.0, false, null, "Staging Environment");
+        }
+
+        // 5 kỹ sư mở rộng Phòng Công nghệ
+        java.time.LocalDate vnToday = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+
+        User devQuan = userRepository.findByEmail("dev_quan@hrm.vn").orElse(null);
+        if (devQuan != null) {
+            if (userTechSkillRepository.findByUserId(devQuan.getId()).isEmpty()) {
+                addSkillIfPresent(devQuan.getId(), "Node.js", ProficiencyLevel.SENIOR, 5.0, true, verifierId, "Hệ thống ERP Minh Tâm");
+                addSkillIfPresent(devQuan.getId(), "NestJS", ProficiencyLevel.SENIOR, 4.0, true, verifierId, "Hệ thống ERP Minh Tâm");
+                addSkillIfPresent(devQuan.getId(), "Next.js", ProficiencyLevel.MIDDLE, 3.0, true, verifierId, "Nền tảng Chatbot CSKH Bản Việt");
+                addSkillIfPresent(devQuan.getId(), "PostgreSQL", ProficiencyLevel.SENIOR, 4.5, true, verifierId, "Thiết kế CSDL ERP Chuỗi cung ứng");
+                addSkillIfPresent(devQuan.getId(), "System Design", ProficiencyLevel.SENIOR, 4.5, true, verifierId, "Kiến trúc tổng thể đa phân hệ");
+            }
+            if (userTechCertificateRepository.findByUserIdOrderByIssueDateDesc(devQuan.getId()).isEmpty()) {
+                userTechCertificateRepository.save(UserTechCertificate.builder()
+                        .userId(devQuan.getId())
+                        .certificateName("AWS Certified Developer - Associate")
+                        .issuingOrganization("Amazon Web Services")
+                        .issueDate(vnToday.minusYears(1).minusMonths(6))
+                        .expiryDate(vnToday.plusYears(1).plusMonths(6))
+                        .credentialId("AWS-DVA-2025-3318")
+                        .credentialUrl("https://aws.amazon.com/verification")
+                        .build());
+            }
+        }
+
+        User mobileVy = userRepository.findByEmail("mobile_vy@hrm.vn").orElse(null);
+        if (mobileVy != null) {
+            if (userTechSkillRepository.findByUserId(mobileVy.getId()).isEmpty()) {
+                addSkillIfPresent(mobileVy.getId(), "Flutter", ProficiencyLevel.SENIOR, 4.0, true, verifierId, "Mobile Banking An Phát");
+                addSkillIfPresent(mobileVy.getId(), "React Native", ProficiencyLevel.MIDDLE, 2.5, true, verifierId, "Ví điện tử An Phát");
+                addSkillIfPresent(mobileVy.getId(), "TypeScript", ProficiencyLevel.MIDDLE, 2.5, true, verifierId, "Chatbot Widget Đa kênh");
+                addSkillIfPresent(mobileVy.getId(), "API Testing (Postman)", ProficiencyLevel.JUNIOR, 1.0, false, null, "Tự kiểm thử API Mobile Banking");
+            }
+            if (userTechCertificateRepository.findByUserIdOrderByIssueDateDesc(mobileVy.getId()).isEmpty()) {
+                userTechCertificateRepository.save(UserTechCertificate.builder()
+                        .userId(mobileVy.getId())
+                        .certificateName("Google Associate Android Developer")
+                        .issuingOrganization("Google Developers")
+                        .issueDate(vnToday.minusYears(1).minusMonths(9))
+                        .expiryDate(vnToday.plusYears(1).plusMonths(3))
+                        .credentialId("G-AAD-2025-7740")
+                        .credentialUrl("https://developers.google.com/certification")
+                        .build());
+            }
+        }
+
+        User devopsTuan = userRepository.findByEmail("devops_tuan@hrm.vn").orElse(null);
+        if (devopsTuan != null) {
+            if (userTechSkillRepository.findByUserId(devopsTuan.getId()).isEmpty()) {
+                addSkillIfPresent(devopsTuan.getId(), "Docker", ProficiencyLevel.SENIOR, 5.0, true, verifierId, "Hạ tầng Multi-Env Container");
+                addSkillIfPresent(devopsTuan.getId(), "Kubernetes", ProficiencyLevel.SENIOR, 4.0, true, verifierId, "Cluster K8s An Phát");
+                addSkillIfPresent(devopsTuan.getId(), "AWS (Amazon Web Services)", ProficiencyLevel.SENIOR, 4.5, true, verifierId, "Cloud Production AWS");
+                addSkillIfPresent(devopsTuan.getId(), "CI/CD Pipeline", ProficiencyLevel.SENIOR, 4.0, true, verifierId, "GitHub Actions & ArgoCD");
+            }
+            if (userTechCertificateRepository.findByUserIdOrderByIssueDateDesc(devopsTuan.getId()).isEmpty()) {
+                userTechCertificateRepository.save(UserTechCertificate.builder()
+                        .userId(devopsTuan.getId())
+                        .certificateName("Certified Kubernetes Administrator (CKA)")
+                        .issuingOrganization("Cloud Native Computing Foundation")
+                        .issueDate(vnToday.minusYears(1).minusMonths(4))
+                        .expiryDate(vnToday.plusYears(1).plusMonths(8))
+                        .credentialId("CKA-2025-9912")
+                        .credentialUrl("https://training.linuxfoundation.org")
+                        .build());
+                userTechCertificateRepository.save(UserTechCertificate.builder()
+                        .userId(devopsTuan.getId())
+                        .certificateName("HashiCorp Certified: Terraform Associate")
+                        .issuingOrganization("HashiCorp")
+                        .issueDate(vnToday.minusYears(2).plusDays(18))
+                        .expiryDate(vnToday.plusDays(18))
+                        .credentialId("HC-TF-2025-4410")
+                        .credentialUrl("https://www.credly.com/org/hashicorp")
+                        .build());
+            }
+        }
+
+        User designKhanh = userRepository.findByEmail("design_khanh@hrm.vn").orElse(null);
+        if (designKhanh != null) {
+            if (userTechSkillRepository.findByUserId(designKhanh.getId()).isEmpty()) {
+                addSkillIfPresent(designKhanh.getId(), "React", ProficiencyLevel.MIDDLE, 2.5, true, verifierId, "Design System ERP Minh Tâm");
+                addSkillIfPresent(designKhanh.getId(), "Tailwind CSS", ProficiencyLevel.SENIOR, 4.0, true, verifierId, "UI Kit & Design Tokens");
+                addSkillIfPresent(designKhanh.getId(), "TypeScript", ProficiencyLevel.MIDDLE, 2.0, true, verifierId, "Component Library");
+                addSkillIfPresent(designKhanh.getId(), "System Design", ProficiencyLevel.MIDDLE, 2.0, false, null, "Kiến trúc UX tổng thể ERP");
+            }
+            if (userTechCertificateRepository.findByUserIdOrderByIssueDateDesc(designKhanh.getId()).isEmpty()) {
+                userTechCertificateRepository.save(UserTechCertificate.builder()
+                        .userId(designKhanh.getId())
+                        .certificateName("Google UX Design Professional Certificate")
+                        .issuingOrganization("Google / Coursera")
+                        .issueDate(vnToday.minusYears(1).minusMonths(3))
+                        .expiryDate(null)
+                        .credentialId("G-UX-2025-2190")
+                        .credentialUrl("https://www.coursera.org/verify/professional-cert")
+                        .build());
+            }
+        }
+
+        User devNgocAnh = userRepository.findByEmail("dev_ngocanh@hrm.vn").orElse(null);
+        if (devNgocAnh != null) {
+            if (userTechSkillRepository.findByUserId(devNgocAnh.getId()).isEmpty()) {
+                addSkillIfPresent(devNgocAnh.getId(), "Go (Golang)", ProficiencyLevel.SENIOR, 4.0, true, verifierId, "High-throughput API Gateway");
+                addSkillIfPresent(devNgocAnh.getId(), "Python", ProficiencyLevel.SENIOR, 4.5, true, verifierId, "AI & Data Pipeline Services");
+                addSkillIfPresent(devNgocAnh.getId(), "PostgreSQL", ProficiencyLevel.MIDDLE, 3.0, true, verifierId, "Data Analytics Warehouse");
+                addSkillIfPresent(devNgocAnh.getId(), "Redis", ProficiencyLevel.MIDDLE, 2.5, true, verifierId, "Distributed Caching Layer");
+                addSkillIfPresent(devNgocAnh.getId(), "Microservices Architecture", ProficiencyLevel.MIDDLE, 2.5, true, verifierId, "Event-driven Microservices");
+            }
+            if (userTechCertificateRepository.findByUserIdOrderByIssueDateDesc(devNgocAnh.getId()).isEmpty()) {
+                userTechCertificateRepository.save(UserTechCertificate.builder()
+                        .userId(devNgocAnh.getId())
+                        .certificateName("PCPP1 – Certified Professional Python Programmer")
+                        .issuingOrganization("Python Institute")
+                        .issueDate(vnToday.minusMonths(10))
+                        .expiryDate(vnToday.plusYears(2).plusMonths(2))
+                        .credentialId("PCPP1-2026-5082")
+                        .credentialUrl("https://pythoninstitute.org/certification")
+                        .build());
+            }
+        }
+
+        log.info("[Seed] Đã đồng bộ hồ sơ kỹ năng (Skills Matrix) và chứng chỉ mẫu cho kỹ sư phòng Công nghệ.");
+    }
+
+    private void seedTechEngineerIfAbsent(
+            String email,
+            String hoTen,
+            String chucVu,
+            String phone,
+            Double baseSalary,
+            Double allowance,
+            int dependents,
+            String hashedPassword,
+            Long congNgheDeptId
+    ) {
+        if (userRepository.existsByEmail(email)) {
+            return;
+        }
+        userRepository.save(User.builder()
+                .hoTen(hoTen)
+                .email(email)
+                .passwordHash(hashedPassword)
+                .role(Role.NHAN_VIEN)
+                .departmentId(congNgheDeptId)
+                .chucVu(chucVu)
+                .phone(phone)
+                .baseSalary(baseSalary)
+                .allowance(allowance)
+                .soNguoiPhuThuoc(dependents)
+                .active(true)
+                .mustChangePassword(false)
+                .build());
+        log.info("[Seed] Tạo tài khoản: {} ({}, phòng Công nghệ)", email, chucVu);
     }
 
     private void addSkillIfPresent(Long userId, String skillName, ProficiencyLevel level, Double years, boolean verified, Long verifierId, String project) {
@@ -657,230 +763,6 @@ public class DataSeeder implements CommandLineRunner {
                     .highlightProject(project)
                     .build());
         });
-    }
-
-    private void seedTechMilestonesAndWorklogs() {
-        User tpKt = userRepository.findByEmail("truongphong_kt@hrm.vn")
-                .or(() -> userRepository.findByEmail("giamdocphong@hrm.vn"))
-                .orElse(null);
-        if (tpKt == null) return;
-
-        TechProject hrmPrj = techProjectRepository.findByProjectCode("PRJ-HRM-AI").orElse(null);
-        TechProject ecomPrj = techProjectRepository.findByProjectCode("PRJ-ECOMMERCE").orElse(null);
-
-        java.time.LocalDate today = java.time.LocalDate.now();
-        java.time.LocalDateTime now = java.time.LocalDateTime.now();
-
-        TechProjectMilestone hrmMs1 = null;
-        TechProjectMilestone hrmMs2 = null;
-        TechProjectMilestone ecomMs1 = null;
-
-        if (techProjectMilestoneRepository.count() == 0) {
-            if (hrmPrj != null) {
-                hrmMs1 = techProjectMilestoneRepository.save(TechProjectMilestone.builder()
-                        .project(hrmPrj)
-                        .title("Phân tích nghiệp vụ & Thiết kế DB Flyway")
-                        .description("Hoàn thiện ERD toàn hệ thống, chuẩn hóa Flyway migrations và cấu hình phân quyền JWT RBAC.")
-                        .dueDate(today.minusDays(20))
-                        .completedAt(now.minusDays(21))
-                        .status(MilestoneStatus.COMPLETED)
-                        .weightPercent(25)
-                        .completionPercent(100)
-                        .deliverableUrl("https://github.com/company/hrm-ai/releases/tag/v1.0-schema")
-                        .createdBy(tpKt.getId())
-                        .build());
-
-                hrmMs2 = techProjectMilestoneRepository.save(TechProjectMilestone.builder()
-                        .project(hrmPrj)
-                        .title("Phát triển Core Backend API & AI Pipeline")
-                        .description("Triển khai module Tuyển dụng AI, Chấm công FaceID, Bảng lương và Tích hợp WebSocket thông báo.")
-                        .dueDate(today.plusDays(2))
-                        .status(MilestoneStatus.IN_PROGRESS)
-                        .weightPercent(40)
-                        .completionPercent(80)
-                        .deliverableUrl("https://jira.company.com/browse/HRM-CORE")
-                        .createdBy(tpKt.getId())
-                        .build());
-
-                techProjectMilestoneRepository.save(TechProjectMilestone.builder()
-                        .project(hrmPrj)
-                        .title("Hoàn thiện Frontend UI & Kiểm thử UAT")
-                        .description("Đồng bộ Design System Sapphire trên toàn dashboard, kiểm thử E2E và tối ưu hiệu năng.")
-                        .dueDate(today.plusDays(25))
-                        .status(MilestoneStatus.IN_PROGRESS)
-                        .weightPercent(35)
-                        .completionPercent(30)
-                        .createdBy(tpKt.getId())
-                        .build());
-            }
-
-            if (ecomPrj != null) {
-                ecomMs1 = techProjectMilestoneRepository.save(TechProjectMilestone.builder()
-                        .project(ecomPrj)
-                        .title("Khởi tạo Kiến trúc NestJS & Schema PostgreSQL")
-                        .description("Thiết lập monorepo NestJS + Next.js, Docker Compose và hệ thống Auth khách hàng.")
-                        .dueDate(today.minusDays(2))
-                        .completedAt(now.minusDays(3))
-                        .status(MilestoneStatus.COMPLETED)
-                        .weightPercent(30)
-                        .completionPercent(100)
-                        .deliverableUrl("https://github.com/company/ecom-b2c/pulls/12")
-                        .createdBy(tpKt.getId())
-                        .build());
-
-                techProjectMilestoneRepository.save(TechProjectMilestone.builder()
-                        .project(ecomPrj)
-                        .title("Tích hợp Giỏ hàng & Thanh toán VNPay")
-                        .description("Xây dựng flow đặt hàng, webhook đối soát giao dịch VNPay và quản lý tồn kho.")
-                        .dueDate(today.plusDays(18))
-                        .status(MilestoneStatus.IN_PROGRESS)
-                        .weightPercent(40)
-                        .completionPercent(25)
-                        .createdBy(tpKt.getId())
-                        .build());
-
-                techProjectMilestoneRepository.save(TechProjectMilestone.builder()
-                        .project(ecomPrj)
-                        .title("Giao diện Storefront Next.js & Go-live")
-                        .description("Hoàn thiện giao diện người mua hàng SEO SSR, stress test và triển khai Production.")
-                        .dueDate(today.plusDays(45))
-                        .status(MilestoneStatus.NOT_STARTED)
-                        .weightPercent(30)
-                        .completionPercent(0)
-                        .createdBy(tpKt.getId())
-                        .build());
-            }
-            log.info("[Seed] Đã khởi tạo các mốc tiến độ (Milestones) mẫu cho dự án Công nghệ.");
-        } else {
-            if (hrmPrj != null) {
-                var list = techProjectMilestoneRepository.findByProjectIdOrderByDueDateAscIdAsc(hrmPrj.getId());
-                if (!list.isEmpty()) hrmMs1 = list.get(0);
-                if (list.size() > 1) hrmMs2 = list.get(1);
-            }
-            if (ecomPrj != null) {
-                var list = techProjectMilestoneRepository.findByProjectIdOrderByDueDateAscIdAsc(ecomPrj.getId());
-                if (!list.isEmpty()) ecomMs1 = list.get(0);
-            }
-        }
-
-        if (techWorklogRepository.count() == 0) {
-            User devNam = userRepository.findByEmail("dev_nam@hrm.vn").orElse(null);
-            User devLan = userRepository.findByEmail("dev_lan@hrm.vn").orElse(null);
-            User testerHung = userRepository.findByEmail("tester_hung@hrm.vn").orElse(null);
-
-            java.time.LocalDate baseDay = today.withDayOfMonth(Math.max(1, Math.min(today.getDayOfMonth(), 4)));
-            java.time.LocalDate d1 = today.minusDays(3).isBefore(baseDay) ? today : today.minusDays(3);
-            java.time.LocalDate d2 = today.minusDays(2).isBefore(baseDay) ? today : today.minusDays(2);
-            java.time.LocalDate d3 = today.minusDays(1).isBefore(baseDay) ? today : today.minusDays(1);
-
-            if (devNam != null && hrmPrj != null) {
-                techWorklogRepository.save(TechWorklog.builder()
-                        .project(hrmPrj)
-                        .milestone(hrmMs2)
-                        .userId(devNam.getId())
-                        .workDate(d1)
-                        .hoursSpent(java.math.BigDecimal.valueOf(6.00))
-                        .workType(WorklogType.ARCHITECTURE)
-                        .isBillable(false)
-                        .taskSummary("Thiết kế và tối ưu hóa API phân hệ chấm công & payroll engine")
-                        .referenceUrl("https://github.com/company/hrm-ai/pull/48")
-                        .approvalStatus(WorklogApprovalStatus.APPROVED)
-                        .approvedBy(tpKt.getId())
-                        .approvedAt(now.minusDays(2))
-                        .build());
-
-                techWorklogRepository.save(TechWorklog.builder()
-                        .project(hrmPrj)
-                        .milestone(hrmMs2)
-                        .userId(devNam.getId())
-                        .workDate(d2)
-                        .hoursSpent(java.math.BigDecimal.valueOf(5.50))
-                        .workType(WorklogType.CODE_REVIEW)
-                        .isBillable(false)
-                        .taskSummary("Review PR bảo mật phân quyền CEO Read-Only & tối ưu query repository")
-                        .referenceUrl("https://github.com/company/hrm-ai/pull/52")
-                        .approvalStatus(WorklogApprovalStatus.PENDING)
-                        .build());
-            }
-
-            if (devNam != null && ecomPrj != null) {
-                techWorklogRepository.save(TechWorklog.builder()
-                        .project(ecomPrj)
-                        .milestone(ecomMs1)
-                        .userId(devNam.getId())
-                        .workDate(d3)
-                        .hoursSpent(java.math.BigDecimal.valueOf(4.00))
-                        .workType(WorklogType.DEVELOPMENT)
-                        .isBillable(true)
-                        .taskSummary("Xây dựng API giỏ hàng & tích hợp sandbox thanh toán VNPay IPN")
-                        .referenceUrl("https://github.com/company/ecom-b2c/pull/15")
-                        .approvalStatus(WorklogApprovalStatus.APPROVED)
-                        .approvedBy(tpKt.getId())
-                        .approvedAt(now.minusDays(1))
-                        .build());
-            }
-
-            if (devLan != null && hrmPrj != null) {
-                techWorklogRepository.save(TechWorklog.builder()
-                        .project(hrmPrj)
-                        .milestone(hrmMs1)
-                        .userId(devLan.getId())
-                        .workDate(d1)
-                        .hoursSpent(java.math.BigDecimal.valueOf(7.50))
-                        .workType(WorklogType.DEVELOPMENT)
-                        .isBillable(false)
-                        .taskSummary("Xây dựng hệ thống Dashboard Corporate Sapphire & biểu đồ Recharts")
-                        .referenceUrl("https://github.com/company/hrm-ai/pull/49")
-                        .approvalStatus(WorklogApprovalStatus.APPROVED)
-                        .approvedBy(tpKt.getId())
-                        .approvedAt(now.minusDays(2))
-                        .build());
-
-                techWorklogRepository.save(TechWorklog.builder()
-                        .project(hrmPrj)
-                        .milestone(hrmMs2)
-                        .userId(devLan.getId())
-                        .workDate(today)
-                        .hoursSpent(java.math.BigDecimal.valueOf(6.00))
-                        .workType(WorklogType.DEVELOPMENT)
-                        .isBillable(false)
-                        .taskSummary("Hoàn thiện UI Modal xếp chồng đa tầng & kiểm tra chuẩn accessibility")
-                        .referenceUrl("https://github.com/company/hrm-ai/pull/55")
-                        .approvalStatus(WorklogApprovalStatus.PENDING)
-                        .build());
-            }
-
-            if (testerHung != null && hrmPrj != null) {
-                techWorklogRepository.save(TechWorklog.builder()
-                        .project(hrmPrj)
-                        .milestone(hrmMs2)
-                        .userId(testerHung.getId())
-                        .workDate(d2)
-                        .hoursSpent(java.math.BigDecimal.valueOf(5.00))
-                        .workType(WorklogType.TESTING_QA)
-                        .isBillable(false)
-                        .taskSummary("Chạy bộ test phân quyền API Phòng Công nghệ & kiểm thử luồng lọc kỹ năng")
-                        .referenceUrl("https://jira.company.com/browse/HRM-QA-19")
-                        .approvalStatus(WorklogApprovalStatus.APPROVED)
-                        .approvedBy(tpKt.getId())
-                        .approvedAt(now.minusDays(1))
-                        .build());
-
-                techWorklogRepository.save(TechWorklog.builder()
-                        .project(hrmPrj)
-                        .milestone(hrmMs2)
-                        .userId(testerHung.getId())
-                        .workDate(today)
-                        .hoursSpent(java.math.BigDecimal.valueOf(4.00))
-                        .workType(WorklogType.BUG_FIX)
-                        .isBillable(false)
-                        .taskSummary("Retest xử lý lỗi escape modal & kiểm tra validation chứng chỉ")
-                        .approvalStatus(WorklogApprovalStatus.PENDING)
-                        .build());
-            }
-
-            log.info("[Seed] Đã khởi tạo nhật ký giờ công (Tech Worklogs) mẫu trong tháng hiện tại.");
-        }
     }
 
     private void seedTechPerformanceAndCertificates() {
@@ -997,7 +879,7 @@ public class DataSeeder implements CommandLineRunner {
                     .oldValue("Telemetry 92đ")
                     .newValue("Hạng S (92đ)")
                     .actorId(giamDoc != null ? giamDoc.getId() : creatorId)
-                    .note("Duy trì vai trò Tech Lead dự án PRJ-HRM-AI.")
+                    .note("Duy trì vai trò Tech Lead dự án PRJ-KD-2026-000001.")
                     .eventDate(now.minusDays(38))
                     .build());
 
@@ -1047,7 +929,7 @@ public class DataSeeder implements CommandLineRunner {
                     .disciplineScore(java.math.BigDecimal.valueOf(bNam.getDisciplineScore()))
                     .telemetryTotalScore(java.math.BigDecimal.valueOf(bNam.getTelemetryTotalScore()))
                     .telemetrySnapshotJson(safeJson(bNam))
-                    .selfSummary("Dẫn dắt kỹ thuật dự án HRM AI đồng thời hỗ trợ Backend cho nền tảng E-Commerce B2C.")
+                    .selfSummary("Dẫn dắt kỹ thuật dự án Thương mại điện tử Hoàng Long (PRJ-KD-2026-000001) và triển khai hạ tầng Staging.")
                     .selfAchievements("Hoàn thiện API Payroll Engine, review PR bảo mật RBAC và tích hợp thanh toán VNPay IPN.")
                     .selfChallenges("Đang cân đối tải công việc 100% giữa 2 dự án song song (70% + 30%).")
                     .selfGoalsNext("Chuẩn hóa kiến trúc Microservices và nâng năng lực hệ thống phân tán.")

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Search,
   FolderGit2,
@@ -24,6 +24,8 @@ import {
   Award,
   Bell,
 } from 'lucide-react';
+import api from '../../../services/api';
+import TechPaginationFooter from './TechPaginationFooter';
 import {
   PROJECT_STATUS_CONFIG,
   formatDateVN,
@@ -48,8 +50,53 @@ export default function ProjectsPortfolioTab({
   onInspectEngineer,
 }) {
   const [keyword, setKeyword] = useState('');
+  const [debouncedKeyword, setDebouncedKeyword] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [viewMode, setViewMode] = useState('cards'); // 'cards' | 'table'
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(4);
+  const [pageData, setPageData] = useState(null);
+  const [pageLoading, setPageLoading] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedKeyword(keyword.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [keyword]);
+
+  useEffect(() => {
+    setPage(0);
+  }, [statusFilter, typeFilter, debouncedKeyword, pageSize]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPageLoading(true);
+    api
+      .get('/api/tech/projects/paginated', {
+        params: {
+          status: statusFilter || undefined,
+          projectType: typeFilter || undefined,
+          keyword: debouncedKeyword || undefined,
+          page,
+          size: pageSize,
+        },
+      })
+      .then((res) => {
+        if (!cancelled && res.data?.data) {
+          setPageData(res.data.data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setPageLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [statusFilter, typeFilter, debouncedKeyword, page, pageSize, projects]);
+
+  const pageProjects = pageData?.content || [];
 
   // Tín hiệu cần chú ý cho Giám đốc / Trưởng phòng điều hành
   const attentionSignals = useMemo(() => {
@@ -132,21 +179,6 @@ export default function ProjectsPortfolioTab({
 
     return signals.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'high' ? -1 : 1));
   }, [projects]);
-
-  const filteredProjects = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
-    return projects.filter((p) => {
-      if (statusFilter && p.status !== statusFilter) return false;
-      if (typeFilter && p.projectType !== typeFilter) return false;
-      if (!kw) return true;
-
-      const matchName = p.projectName?.toLowerCase().includes(kw);
-      const matchCode = p.projectCode?.toLowerCase().includes(kw);
-      const matchLead = p.techLeadName?.toLowerCase().includes(kw);
-      const matchTech = (p.techStack || []).some((t) => t.toLowerCase().includes(kw));
-      return matchName || matchCode || matchLead || matchTech;
-    });
-  }, [projects, statusFilter, typeFilter, keyword]);
 
   const statusTabs = [
     { key: '', label: 'Tất cả', count: projects.length },
@@ -425,7 +457,7 @@ export default function ProjectsPortfolioTab({
       </div>
 
       {/* 3. Empty State or Content */}
-      {filteredProjects.length === 0 ? (
+      {!pageLoading && pageProjects.length === 0 ? (
         <div className="text-center py-14 bg-white rounded-2xl border border-dashed border-slate-300 p-8 space-y-2.5">
           <FolderGit2 size={38} className="mx-auto text-slate-300" />
           <p className="text-sm font-bold text-slate-700">Chưa tìm thấy dự án nào phù hợp</p>
@@ -460,8 +492,8 @@ export default function ProjectsPortfolioTab({
         </div>
       ) : viewMode === 'cards' ? (
         /* GRID CARD VIEW */
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {filteredProjects.map((project) => {
+        <div className={`grid grid-cols-1 lg:grid-cols-2 gap-4 transition-opacity ${pageLoading ? 'opacity-60' : 'opacity-100'}`}>
+          {pageProjects.map((project) => {
             const statusInfo = PROJECT_STATUS_CONFIG[project.status] || {
               label: project.status,
               badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
@@ -764,7 +796,7 @@ export default function ProjectsPortfolioTab({
       ) : (
         /* TABLE VIEW */
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className={`overflow-x-auto transition-opacity ${pageLoading ? 'opacity-60' : 'opacity-100'}`}>
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -777,7 +809,7 @@ export default function ProjectsPortfolioTab({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
-                {filteredProjects.map((project) => {
+                {pageProjects.map((project) => {
                   const statusInfo = PROJECT_STATUS_CONFIG[project.status] || {
                     label: project.status,
                     badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
@@ -924,6 +956,23 @@ export default function ProjectsPortfolioTab({
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {pageData && pageData.totalElements > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+          <TechPaginationFooter
+            pageData={pageData}
+            loading={pageLoading}
+            itemLabel="dự án"
+            pageSizeOptions={[4, 6, 10, 20]}
+            selectId="tech-projects-page-size"
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPage(0);
+              setPageSize(nextSize);
+            }}
+          />
         </div>
       )}
     </div>

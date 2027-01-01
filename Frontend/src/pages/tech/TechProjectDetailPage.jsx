@@ -1,7 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { createPortal } from 'react-dom';
 import { useParams, useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import {
   ArrowLeft,
   Calendar,
@@ -21,18 +19,13 @@ import {
   Activity,
   ChevronRight,
   Flag,
-  Plus,
-  Trash2,
-  ListChecks,
   RefreshCw,
-  Lock,
   Sparkles,
 } from 'lucide-react';
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../components/common/Toast';
 import useRealtimeSync from '../../hooks/useRealtimeSync';
-import MilestoneFormModal from './components/MilestoneFormModal';
 import MilestoneDodModal from './components/MilestoneDodModal';
 import ProjectArchitectureDocsPanel from './components/ProjectArchitectureDocsPanel';
 import ProjectEnvironmentsPanel from './components/ProjectEnvironmentsPanel';
@@ -49,7 +42,6 @@ import StaffingRequestApprovalModal from './components/StaffingRequestApprovalMo
 import {
   PROJECT_STATUS_CONFIG,
   PROJECT_ROLE_LABELS,
-  MILESTONE_STATUS_CONFIG,
   formatDateVN,
   formatDateTimeVN,
   formatHours,
@@ -67,17 +59,11 @@ export default function TechProjectDetailPage() {
   const [milestoneSummary, setMilestoneSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [loadingMilestones, setLoadingMilestones] = useState(false);
 
   // Modals state
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isStaffingOpen, setIsStaffingOpen] = useState(false);
   const [selectedProfile, setSelectedProfile] = useState(null);
-  const [isMilestoneFormOpen, setIsMilestoneFormOpen] = useState(false);
-  const [editingMilestone, setEditingMilestone] = useState(null);
-  const [deleteMilestoneTarget, setDeleteMilestoneTarget] = useState(null);
-  const [deletingMilestone, setDeletingMilestone] = useState(false);
-  const [completingMilestoneId, setCompletingMilestoneId] = useState(null);
   const [activeDodMilestone, setActiveDodMilestone] = useState(null);
   const [isHiringModalOpen, setIsHiringModalOpen] = useState(false);
   const [hiringRefreshKey, setHiringRefreshKey] = useState(0);
@@ -109,10 +95,7 @@ export default function TechProjectDetailPage() {
   const canAnalyzeHealth = isCeo || canManage;
 
   const handleBack = () => {
-    // If state has previous route or history available
-    if (window.history.length > 1) {
-      navigate(-1);
-    } else if (isCeo) {
+    if (isCeo) {
       navigate('/ceo/tech-projects');
     } else if (user?.role === 'giam_doc_phong_ban') {
       navigate('/director/tech-projects');
@@ -129,7 +112,6 @@ export default function TechProjectDetailPage() {
       try {
         if (!isSilent) {
           setLoading(true);
-          setLoadingMilestones(true);
         }
         setRefreshing(true);
 
@@ -160,7 +142,6 @@ export default function TechProjectDetailPage() {
       } finally {
         if (!isSilent) {
           setLoading(false);
-          setLoadingMilestones(false);
         }
         setRefreshing(false);
       }
@@ -178,10 +159,8 @@ export default function TechProjectDetailPage() {
     paused: Boolean(
       isEditOpen ||
         isStaffingOpen ||
-        isMilestoneFormOpen ||
         activeDodMilestone ||
         isHiringModalOpen ||
-        deleteMilestoneTarget ||
         isStaffingReqCreateOpen ||
         staffingApprovalModal.isOpen
     ),
@@ -235,58 +214,6 @@ export default function TechProjectDetailPage() {
     } catch (err) {
       console.error('Không thể tải Tech Profile:', err);
       toast?.show('Lỗi', 'Không thể tải hồ sơ kỹ sư', 'error');
-    }
-  };
-
-  const handleQuickCompleteMilestone = async (ms) => {
-    if (!canManage || completingMilestoneId) return;
-
-    if (ms.dodPendingRequiredCount > 0) {
-      toast?.show(
-        'Chưa đạt tiêu chuẩn DoD',
-        `Không thể nghiệm thu 100% vì còn ${ms.dodPendingRequiredCount} tiêu chí DoD bắt buộc chưa đạt. Vui lòng mở Checklist DoD để hoàn tất nghiệm thu.`,
-        'warning'
-      );
-      setActiveDodMilestone(ms);
-      return;
-    }
-
-    try {
-      setCompletingMilestoneId(ms.id);
-      await api.put(`/api/tech/projects/${projectData.id}/milestones/${ms.id}`, {
-        title: ms.title,
-        description: ms.description,
-        dueDate: ms.dueDate,
-        status: 'COMPLETED',
-        weightPercent: ms.weightPercent ?? 0,
-        completionPercent: 100,
-        deliverableUrl: ms.deliverableUrl,
-      });
-      toast?.show('Thành công', `Đã nghiệm thu hoàn tất 100% mốc "${ms.title}"`, 'success');
-      setSprintRefreshKey((k) => k + 1);
-      await fetchProjectData(true);
-    } catch (err) {
-      toast?.show('Lỗi', err.response?.data?.message || 'Không thể nghiệm thu mốc tiến độ', 'error');
-    } finally {
-      setCompletingMilestoneId(null);
-    }
-  };
-
-  const handleConfirmDeleteMilestone = async () => {
-    if (!deleteMilestoneTarget || deletingMilestone) return;
-    try {
-      setDeletingMilestone(true);
-      await api.delete(
-        `/api/tech/projects/${projectData.id}/milestones/${deleteMilestoneTarget.id}`
-      );
-      toast?.show('Đã xóa', `Đã xóa mốc "${deleteMilestoneTarget.title}"`, 'success');
-      setDeleteMilestoneTarget(null);
-      setSprintRefreshKey((k) => k + 1);
-      await fetchProjectData(true);
-    } catch (err) {
-      toast?.show('Lỗi', err.response?.data?.message || 'Không thể xóa mốc tiến độ', 'error');
-    } finally {
-      setDeletingMilestone(false);
     }
   };
 
@@ -352,17 +279,12 @@ export default function TechProjectDetailPage() {
   const fteEquivalent = ((projectData.totalAllocationSum || 0) / 100).toFixed(1);
   const timeline = computeTimelineHealth(projectData);
 
-  const milestones = milestoneSummary?.milestones || [];
   const actualProgress =
     milestoneSummary?.actualProgressPercent ?? projectData.actualProgressPercent ?? null;
-  const totalWeightPercent = milestoneSummary?.totalWeightPercent ?? 0;
   const completedMsCount =
     milestoneSummary?.completedCount ?? projectData.completedMilestonesCount ?? 0;
   const totalMsCount =
-    milestoneSummary?.totalCount ?? projectData.milestonesCount ?? milestones.length;
-  const usedWeightByOthers = editingMilestone
-    ? Math.max(0, totalWeightPercent - (editingMilestone.weightPercent || 0))
-    : totalWeightPercent;
+    milestoneSummary?.totalCount ?? projectData.milestonesCount ?? 0;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6 pb-20">
@@ -647,212 +569,6 @@ export default function TechProjectDetailPage() {
           fetchProjectData(true);
         }}
       />
-
-      {/* Mốc Tiến độ & Bàn giao (Milestones) */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 space-y-4">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <Flag size={18} className="text-blue-600" />
-              <span>Mốc Tiến độ &amp; Bàn giao ({totalMsCount} mốc)</span>
-            </h3>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 tabular">
-              Trọng số: {totalWeightPercent}% / 100%
-            </span>
-          </div>
-
-          {canManage && (
-            <button
-              type="button"
-              onClick={() => {
-                setEditingMilestone(null);
-                setIsMilestoneFormOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2557] hover:bg-blue-900 text-white text-xs font-bold shadow-2xs transition cursor-pointer"
-            >
-              <Plus size={14} />
-              <span>Thêm mốc</span>
-            </button>
-          )}
-        </div>
-
-        {loadingMilestones && milestones.length === 0 ? (
-          <div className="p-6 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-500 text-center">
-            Đang tải danh sách mốc tiến độ...
-          </div>
-        ) : milestones.length === 0 ? (
-          <div className="p-8 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 text-center space-y-3">
-            <p className="text-xs text-slate-500">
-              Dự án này chưa có mốc nghiệm thu (Milestone) nào được thiết lập.
-            </p>
-            {canManage && (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingMilestone(null);
-                  setIsMilestoneFormOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-blue-50 text-[#0F2557] border border-blue-200 text-xs font-bold transition cursor-pointer"
-              >
-                <Plus size={14} />
-                <span>Thiết lập mốc đầu tiên</span>
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {milestones.map((ms) => {
-              const msCfg = MILESTONE_STATUS_CONFIG[ms.status] || {
-                label: ms.status,
-                badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
-              };
-              const msLockedBySprint = isSprintLockedById(ms.sprintId);
-              return (
-                <div
-                  key={ms.id}
-                  className="p-4 rounded-xl border border-slate-200 bg-white hover:border-slate-300 transition space-y-3"
-                >
-                  <div className="flex items-start justify-between gap-3 flex-wrap">
-                    <div className="space-y-1.5 min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span
-                          className={`text-xs font-bold px-2.5 py-0.5 rounded-full border whitespace-nowrap shrink-0 ${msCfg.badgeClass}`}
-                        >
-                          {msCfg.label}
-                        </span>
-                        <span className="text-xs font-bold px-2.5 py-0.5 rounded-md bg-blue-50 text-[#0F2557] border border-blue-200 tabular whitespace-nowrap shrink-0">
-                          Trọng số {ms.weightPercent}%
-                        </span>
-                        {ms.isOverdue && (
-                          <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap shrink-0">
-                            Quá hạn mốc
-                          </span>
-                        )}
-                        {!ms.isOverdue && ms.isDueSoon && (
-                          <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-orange-50 text-orange-700 border border-orange-200 whitespace-nowrap shrink-0">
-                            Sắp đến hạn
-                          </span>
-                        )}
-                      </div>
-                      <h4 className="text-sm font-bold text-slate-900">{ms.title}</h4>
-                      {ms.description && (
-                        <p className="text-xs text-slate-600 leading-relaxed text-pretty">
-                          {ms.description}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="text-right shrink-0 space-y-1 tabular">
-                      <p className="text-sm font-extrabold text-[#0F2557]">{ms.completionPercent}%</p>
-                      <p className="text-xs text-slate-500">Hạn: {formatDateVN(ms.dueDate)}</p>
-                    </div>
-                  </div>
-
-                  <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${
-                        ms.status === 'COMPLETED'
-                          ? 'bg-emerald-600'
-                          : ms.isOverdue || ms.status === 'DELAYED'
-                          ? 'bg-rose-500'
-                          : 'bg-blue-600'
-                      }`}
-                      style={{ width: `${ms.completionPercent}%` }}
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 flex-wrap text-xs pt-1">
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => setActiveDodMilestone(ms)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold border transition cursor-pointer ${
-                          ms.dodPendingRequiredCount > 0
-                            ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
-                            : ms.dodTotalCount > 0
-                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
-                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                        }`}
-                        title="Xem và cập nhật các tiêu chí nghiệm thu Definition of Done"
-                      >
-                        <ListChecks size={14} />
-                        <span>
-                          Checklist DoD: {ms.dodCompletedCount || 0}/{ms.dodTotalCount || 0}
-                        </span>
-                        {ms.dodPendingRequiredCount > 0 && (
-                          <span className="text-[11px] text-amber-700 font-extrabold">
-                            (Còn {ms.dodPendingRequiredCount} bắt buộc)
-                          </span>
-                        )}
-                      </button>
-
-                      {ms.deliverableUrl ? (
-                        <a
-                          href={ms.deliverableUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:underline"
-                        >
-                          <span>Link nghiệm thu / Release</span>
-                          <ExternalLink size={12} />
-                        </a>
-                      ) : (
-                        <span className="text-slate-400 italic">Chưa gắn link nghiệm thu</span>
-                      )}
-                    </div>
-
-                    {canManage && !msLockedBySprint && (
-                      <div className="flex items-center gap-2">
-                        {ms.status !== 'COMPLETED' && (
-                          <button
-                            type="button"
-                            disabled={completingMilestoneId === ms.id}
-                            onClick={() => handleQuickCompleteMilestone(ms)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 font-bold transition cursor-pointer disabled:opacity-50"
-                          >
-                            <CheckCircle2 size={13} />
-                            <span>
-                              {completingMilestoneId === ms.id ? 'Đang lưu...' : 'Nghiệm thu 100%'}
-                            </span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingMilestone(ms);
-                            setIsMilestoneFormOpen(true);
-                          }}
-                          className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition cursor-pointer"
-                          title="Chỉnh sửa mốc"
-                        >
-                          <Edit3 size={15} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteMilestoneTarget(ms)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                          title="Xóa mốc"
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </div>
-                    )}
-                    {msLockedBySprint && (
-                      <span
-                        title="Sprint chứa mốc này đã được khách hàng nghiệm thu / đang bàn giao — không thể sửa hoặc xóa mốc."
-                        className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200"
-                      >
-                        <Lock size={11} />
-                        <span>Đã khóa nghiệm thu</span>
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
 
       {/* Phân hệ 1: Tài liệu Kiến trúc, Specs & Runbook */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6">
@@ -1309,91 +1025,6 @@ export default function TechProjectDetailPage() {
       </div>
 
       {/* Modals & Sub-dialogs */}
-      {/* Milestone Form Modal */}
-      {canManage && (
-        <MilestoneFormModal
-          isOpen={isMilestoneFormOpen}
-          onClose={() => {
-            setIsMilestoneFormOpen(false);
-            setEditingMilestone(null);
-          }}
-          projectId={projectData.id}
-          projectName={projectData.projectName}
-          initialData={editingMilestone}
-          usedWeightByOthers={usedWeightByOthers}
-          onSuccess={async () => {
-            setSprintRefreshKey((k) => k + 1);
-            await fetchProjectData(true);
-          }}
-          onOpenDod={(ms) => {
-            setActiveDodMilestone(ms);
-          }}
-        />
-      )}
-
-      {/* Delete Milestone Confirmation */}
-      {canManage && deleteMilestoneTarget &&
-        createPortal(
-          <div
-            data-tech-modal="true"
-            className="fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
-          >
-            <motion.div
-              role="dialog"
-              aria-modal="true"
-              initial={{ opacity: 0, scale: 0.96, y: 8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-              onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 border border-slate-200 space-y-4 my-auto"
-            >
-              <div className="flex items-start gap-3.5">
-                <div className="w-11 h-11 rounded-2xl bg-rose-50 text-rose-600 border border-rose-100 flex items-center justify-center shrink-0">
-                  <Trash2 size={20} />
-                </div>
-                <div className="space-y-1.5">
-                  <h3 className="text-sm font-bold text-slate-900">Xác nhận xóa mốc tiến độ</h3>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Bạn có chắc chắn muốn xóa mốc{' '}
-                    <strong className="text-slate-900">{deleteMilestoneTarget.title}</strong> không?
-                  </p>
-                  <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-[11px] text-rose-900 space-y-1 leading-relaxed">
-                    <p className="font-bold text-rose-800 flex items-center gap-1">
-                      <AlertTriangle size={12} className="text-rose-600 shrink-0" />
-                      <span>Cảnh báo ảnh hưởng dữ liệu liên quan:</span>
-                    </p>
-                    <ul className="list-disc pl-4 space-y-0.5">
-                      <li>Toàn bộ Task con và tiêu chí Checklist DoD ({deleteMilestoneTarget.dodTotalCount || 0} mục) gắn với mốc này sẽ bị xóa vĩnh viễn.</li>
-                      <li>Trọng số Sprint ({deleteMilestoneTarget.weightPercent}%) và % tiến độ tổng thể của Dự án sẽ tự động tính lại.</li>
-                      <li>Các Worklog đã ghi vẫn được giữ lại để đối soát giờ công, nhưng sẽ bị gỡ liên kết khỏi mốc này.</li>
-                    </ul>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  disabled={deletingMilestone}
-                  onClick={() => setDeleteMilestoneTarget(null)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer"
-                >
-                  Hủy bỏ
-                </button>
-                <button
-                  type="button"
-                  disabled={deletingMilestone}
-                  onClick={handleConfirmDeleteMilestone}
-                  className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs transition cursor-pointer disabled:opacity-50"
-                >
-                  {deletingMilestone ? 'Đang xóa...' : 'Xác nhận xóa'}
-                </button>
-              </div>
-            </motion.div>
-          </div>,
-          document.body
-        )}
-
       {/* DoD Checklist Modal — mở quyền quản lý DoD cho cả Quản lý Phòng CN & Tech Lead dự án (tự khóa readOnly nếu Sprint đã nghiệm thu) */}
       <MilestoneDodModal
         isOpen={Boolean(activeDodMilestone)}

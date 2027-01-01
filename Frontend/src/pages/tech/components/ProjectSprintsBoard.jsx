@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Layers,
   Sparkles,
@@ -12,22 +13,28 @@ import {
   Trash2,
   ExternalLink,
   AlertTriangle,
-  AlertCircle,
   UserCheck,
   Loader2,
   X,
-  Play,
   RotateCcw,
   Pencil,
   Lock,
+  Search,
+  LayoutGrid,
+  List,
+  Calendar,
+  Filter,
+  ArrowRight,
 } from 'lucide-react';
 import api from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
 import { useToast } from '../../../components/common/Toast';
 import useRealtimeSync from '../../../hooks/useRealtimeSync';
-import { formatDateVN, formatHours, PROJECT_ROLES, isValidHttpUrl } from '../techHelpers';
+import { formatDateVN, formatHours, PROJECT_ROLES } from '../techHelpers';
 import AiTaskSuggestionModal from './AiTaskSuggestionModal';
 import AiSprintTasksSuggestionModal from './AiSprintTasksSuggestionModal';
+import ProjectTrelloBoardView from './ProjectTrelloBoardView';
+import ProjectTaskDetailModal from './ProjectTaskDetailModal';
 import {
   EditSprintModal,
   SaveSprintMilestoneModal,
@@ -36,12 +43,12 @@ import {
 } from './SprintCrudImpactModals';
 
 const SPRINT_STATUS_META = {
-  PLANNED: { label: 'Kế hoạch', badge: 'bg-slate-100 text-slate-700 border-slate-200' },
-  IN_PROGRESS: { label: 'Đang triển khai', badge: 'bg-blue-50 text-blue-800 border-blue-200' },
-  HANDED_OVER_TO_SALES: { label: 'Đã bàn giao KD', badge: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
-  SUBMITTED_TO_CLIENT: { label: 'Đã gửi khách hàng', badge: 'bg-sky-50 text-sky-800 border-sky-200' },
-  CLIENT_ACCEPTED: { label: 'Khách đã nghiệm thu', badge: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
-  REWORK_REQUIRED: { label: 'Cần sửa lại (Rework)', badge: 'bg-rose-50 text-rose-800 border-rose-200' },
+  PLANNED: { label: 'Kế hoạch', dot: 'bg-slate-400', badge: 'bg-slate-100 text-slate-700 border-slate-200' },
+  IN_PROGRESS: { label: 'Đang triển khai', dot: 'bg-blue-500', badge: 'bg-blue-50 text-blue-800 border-blue-200' },
+  HANDED_OVER_TO_SALES: { label: 'Đã bàn giao KD', dot: 'bg-indigo-500', badge: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
+  SUBMITTED_TO_CLIENT: { label: 'Đã gửi khách hàng', dot: 'bg-sky-500', badge: 'bg-sky-50 text-sky-800 border-sky-200' },
+  CLIENT_ACCEPTED: { label: 'Khách đã nghiệm thu', dot: 'bg-emerald-500', badge: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
+  REWORK_REQUIRED: { label: 'Cần sửa lại (Rework)', dot: 'bg-rose-500', badge: 'bg-rose-50 text-rose-800 border-rose-200' },
 };
 
 const TASK_STATUS_META = {
@@ -58,9 +65,48 @@ const PRIORITY_BADGE = {
   CRITICAL: 'bg-rose-100 text-rose-800 font-bold',
 };
 
+const MILESTONE_PALETTE = [
+  { dot: 'bg-blue-600', pill: 'bg-blue-50 text-blue-800 border-blue-200', activeBorder: 'border-blue-500 ring-2 ring-blue-500/20', bar: 'bg-blue-600' },
+  { dot: 'bg-teal-600', pill: 'bg-teal-50 text-teal-800 border-teal-200', activeBorder: 'border-teal-500 ring-2 ring-teal-500/20', bar: 'bg-teal-600' },
+  { dot: 'bg-indigo-600', pill: 'bg-indigo-50 text-indigo-800 border-indigo-200', activeBorder: 'border-indigo-500 ring-2 ring-indigo-500/20', bar: 'bg-indigo-600' },
+  { dot: 'bg-amber-500', pill: 'bg-amber-50 text-amber-800 border-amber-200', activeBorder: 'border-amber-500 ring-2 ring-amber-500/20', bar: 'bg-amber-500' },
+  { dot: 'bg-violet-600', pill: 'bg-violet-50 text-violet-800 border-violet-200', activeBorder: 'border-violet-500 ring-2 ring-violet-500/20', bar: 'bg-violet-600' },
+  { dot: 'bg-rose-500', pill: 'bg-rose-50 text-rose-800 border-rose-200', activeBorder: 'border-rose-500 ring-2 ring-rose-500/20', bar: 'bg-rose-500' },
+];
+
+const VIEW_MODE_STORAGE_KEY = 'hrm_project_sprints_view_mode';
+
+function getInitials(name) {
+  if (!name) return '?';
+  const parts = String(name).trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase();
+  return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
+}
+
+function isOverdueTask(task) {
+  if (!task?.dueDate || task.status === 'DONE') return false;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  return String(task.dueDate).slice(0, 10) < todayIso;
+}
+
+function pickDefaultSprintId(sprints = []) {
+  if (!sprints.length) return null;
+  const rework = sprints.find((s) => s.status === 'REWORK_REQUIRED');
+  if (rework) return rework.id;
+  const running = sprints.find((s) => s.status === 'IN_PROGRESS');
+  if (running) return running.id;
+  const planned = sprints.find((s) => s.status === 'PLANNED');
+  if (planned) return planned.id;
+  return sprints[sprints.length - 1].id;
+}
+
 /**
- * Module S3 + AI #2 + S4 (Tech side): Bảng Quản lý Lộ trình Agile Scrum (Sprint -> Milestone -> Task)
- * Hiển thị trên TechProjectDetailPage (cho Quản lý Công nghệ, Tech Lead dự án, kỹ sư, CEO).
+ * Module S3 + AI #2 + S4 (Tech side): Bảng Quản lý Lộ trình Agile Scrum giao diện Trello.
+ * - Thanh chọn Sprint dạng Tab/Pill (tập trung 1 Sprint đang chọn).
+ * - Dải thẻ Milestone ngang để lọc nhanh & thao tác AI / +Task / DoD / Sửa / Xóa.
+ * - Bảng Trello 4 cột (Chờ làm · Đang làm · Chờ duyệt · Hoàn tất) ↔ Chế độ Danh sách gọn.
+ * - Trang Chi tiết dự án chỉ theo dõi tiến độ & duyệt Quality Gate tại cột Chờ duyệt
+ *   (tách bạch với Tab Quản lý Task của kỹ sư).
  */
 export default function ProjectSprintsBoard({
   projectId,
@@ -69,20 +115,47 @@ export default function ProjectSprintsBoard({
   onBoardChanged,
   onBoardLoaded,
   refreshKey = 0,
+  mode = 'overview',
+  initialSprintId = null,
+  onOpenSprint,
+  onSprintDeleted,
 }) {
   const { user } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
   const toast = useToast();
   const currentUserId = user?.userId ?? user?.id;
+  const userRoleLower = String(user?.role || '').toLowerCase();
+  const isTopTechGovernance = userRoleLower === 'admin' || userRoleLower === 'giam_doc_phong_ban';
+  const canOpenMyTasksTab = userRoleLower === 'nhan_vien';
 
   const [board, setBoard] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
 
+  // Điều hướng Sprint / Milestone & Bộ lọc Trello
+  const [selectedSprintId, setSelectedSprintId] = useState(null);
+  const [selectedMilestoneId, setSelectedMilestoneId] = useState('ALL');
+  const [searchText, setSearchText] = useState('');
+  const [assigneeFilter, setAssigneeFilter] = useState('ALL');
+  const [priorityFilter, setPriorityFilter] = useState('ALL');
+  const [quickFilter, setQuickFilter] = useState('ALL'); // 'ALL' | 'IN_REVIEW' | 'OVERDUE'
+  const [viewMode, setViewMode] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+      return saved === 'list' ? 'list' : 'board';
+    } catch {
+      return 'board';
+    }
+  });
+
   // Modals
+  const [detailTaskId, setDetailTaskId] = useState(null);
   const [aiMilestone, setAiMilestone] = useState(null);
   const [aiSprint, setAiSprint] = useState(null);
   const [manualTaskMs, setManualTaskMs] = useState(null);
   const [manualTaskForm, setManualTaskForm] = useState({
+    milestoneId: '',
     title: '',
     description: '',
     requiredRole: 'BACKEND_DEV',
@@ -91,7 +164,7 @@ export default function ProjectSprintsBoard({
     dueDate: '',
     assigneeId: '',
   });
-  const [editingTask, setEditingTask] = useState(null); // { task, milestoneTitle }
+  const [editingTask, setEditingTask] = useState(null); // { task, milestone, sprint, milestoneTitle }
   const [editTaskForm, setEditTaskForm] = useState({
     title: '',
     description: '',
@@ -117,12 +190,7 @@ export default function ProjectSprintsBoard({
   const [reviewModal, setReviewModal] = useState(null); // { task, approved }
   const [reviewNote, setReviewNote] = useState('');
 
-  const [submitTaskModal, setSubmitTaskModal] = useState(null); // engineer submit to IN_REVIEW
-  const [submitDeliverableUrl, setSubmitDeliverableUrl] = useState('');
-  const [submitDeliverableUrlError, setSubmitDeliverableUrlError] = useState('');
-  const [submitEmployeeNote, setSubmitEmployeeNote] = useState('');
-
-  const [handoverModal, setHandoverModal] = useState(null); // sprint handover to Sales
+  const [handoverModal, setHandoverModal] = useState(null);
   const [handoverNote, setHandoverNote] = useState('');
   const [demoUrl, setDemoUrl] = useState('');
 
@@ -130,6 +198,18 @@ export default function ProjectSprintsBoard({
   const [editingSprint, setEditingSprint] = useState(null);
   const [milestoneModal, setMilestoneModal] = useState(null); // { mode: 'create' | 'edit', sprint, milestone? }
   const [deleteTarget, setDeleteTarget] = useState(null); // { type: 'SPRINT' | 'MILESTONE' | 'TASK', sprint, milestone?, task? }
+
+  const changeViewMode = (mode) => {
+    setViewMode(mode);
+    try {
+      window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const onBoardLoadedRef = useRef(onBoardLoaded);
+  onBoardLoadedRef.current = onBoardLoaded;
 
   const loadBoard = useCallback(
     async (silent = false) => {
@@ -139,7 +219,7 @@ export default function ProjectSprintsBoard({
         const res = await api.get(`/api/tech-sales/projects/${projectId}/sprints`);
         const loaded = res.data?.data || null;
         setBoard(loaded);
-        onBoardLoaded?.(loaded);
+        onBoardLoadedRef.current?.(loaded);
       } catch {
         if (!silent) setBoard(null);
       } finally {
@@ -153,8 +233,184 @@ export default function ProjectSprintsBoard({
     loadBoard();
   }, [loadBoard, refreshKey]);
 
+  const sprints = useMemo(() => board?.sprints || [], [board]);
+
+  // Tự đồng bộ Sprint đang chọn (ưu tiên initialSprintId từ URL khi ở chế độ sprint-page)
+  useEffect(() => {
+    if (!sprints.length) {
+      setSelectedSprintId(null);
+      return;
+    }
+    if (mode === 'sprint-page' && initialSprintId != null) {
+      const matched = sprints.find((s) => String(s.id) === String(initialSprintId));
+      if (matched) {
+        setSelectedSprintId(matched.id);
+        return;
+      }
+    }
+    setSelectedSprintId((prev) => {
+      if (prev != null && sprints.some((s) => s.id === prev)) return prev;
+      return pickDefaultSprintId(sprints);
+    });
+  }, [sprints, mode, initialSprintId]);
+
+  const selectedSprint = useMemo(
+    () => sprints.find((s) => s.id === selectedSprintId) || sprints[0] || null,
+    [sprints, selectedSprintId]
+  );
+
+  const selectedMilestones = useMemo(
+    () => selectedSprint?.milestones || [],
+    [selectedSprint]
+  );
+
+  // Reset Milestone nếu mốc đang chọn không còn thuộc Sprint hiện tại
+  useEffect(() => {
+    if (selectedMilestoneId === 'ALL') return;
+    if (!selectedMilestones.some((m) => String(m.id) === String(selectedMilestoneId))) {
+      setSelectedMilestoneId('ALL');
+    }
+  }, [selectedMilestones, selectedMilestoneId]);
+
+  const milestoneColorMap = useMemo(() => {
+    const map = {};
+    selectedMilestones.forEach((ms, idx) => {
+      map[ms.id] = MILESTONE_PALETTE[idx % MILESTONE_PALETTE.length];
+    });
+    return map;
+  }, [selectedMilestones]);
+
+  // Gom toàn bộ task của Sprint đang chọn kèm ngữ cảnh Milestone / Sprint / màu
+  const allSprintTasks = useMemo(() => {
+    if (!selectedSprint) return [];
+    const list = [];
+    for (const ms of selectedMilestones) {
+      const msColor = milestoneColorMap[ms.id] || MILESTONE_PALETTE[0];
+      for (const t of ms.tasks || []) {
+        list.push({
+          ...t,
+          _milestone: ms,
+          _milestoneId: ms.id,
+          _milestoneTitle: ms.title,
+          _milestoneColor: msColor,
+          _sprint: selectedSprint,
+          _sprintCode: selectedSprint.sprintCode,
+          _sprintName: selectedSprint.name,
+          _sprintStatus: selectedSprint.status,
+        });
+      }
+    }
+    return list;
+  }, [selectedSprint, selectedMilestones, milestoneColorMap]);
+
+  // Tự phản chiếu detailTask mới nhất khi realtime sync hoặc tự đóng nếu task bị xóa
+  const detailTask = useMemo(() => {
+    if (detailTaskId == null) return null;
+    return allSprintTasks.find((t) => String(t.id) === String(detailTaskId)) || null;
+  }, [allSprintTasks, detailTaskId]);
+
+  useEffect(() => {
+    if (detailTaskId != null && !detailTask) {
+      setDetailTaskId(null);
+    }
+  }, [detailTaskId, detailTask]);
+
+  // Danh sách nhân sự có task trong Sprint để dựng bộ lọc Avatar
+  const sprintAssignees = useMemo(() => {
+    const seen = new Map();
+    let hasUnassigned = false;
+    for (const t of allSprintTasks) {
+      if (t.assigneeId == null) {
+        hasUnassigned = true;
+      } else if (!seen.has(String(t.assigneeId))) {
+        seen.set(String(t.assigneeId), {
+          id: String(t.assigneeId),
+          name: t.assigneeName || 'Kỹ sư',
+          count: 1,
+        });
+      } else {
+        seen.get(String(t.assigneeId)).count += 1;
+      }
+    }
+    return { list: Array.from(seen.values()), hasUnassigned };
+  }, [allSprintTasks]);
+
+  const inReviewCount = useMemo(
+    () => allSprintTasks.filter((t) => t.status === 'IN_REVIEW').length,
+    [allSprintTasks]
+  );
+
+  const overdueCount = useMemo(
+    () => allSprintTasks.filter((t) => isOverdueTask(t)).length,
+    [allSprintTasks]
+  );
+
+  const filteredTasks = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return allSprintTasks.filter((t) => {
+      if (selectedMilestoneId !== 'ALL' && String(t._milestoneId) !== String(selectedMilestoneId)) {
+        return false;
+      }
+      if (assigneeFilter === 'UNASSIGNED' && t.assigneeId != null) return false;
+      if (
+        assigneeFilter !== 'ALL' &&
+        assigneeFilter !== 'UNASSIGNED' &&
+        String(t.assigneeId) !== String(assigneeFilter)
+      ) {
+        return false;
+      }
+      if (priorityFilter !== 'ALL' && String(t.priority || '').toUpperCase() !== priorityFilter) {
+        return false;
+      }
+      if (quickFilter === 'IN_REVIEW' && t.status !== 'IN_REVIEW') return false;
+      if (quickFilter === 'OVERDUE' && !isOverdueTask(t)) return false;
+      if (q) {
+        const hay = `${t.title || ''} ${t.description || ''} ${t.assigneeName || ''} ${t._milestoneTitle || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allSprintTasks, selectedMilestoneId, assigneeFilter, priorityFilter, quickFilter, searchText]);
+
+  const hasActiveFilter =
+    selectedMilestoneId !== 'ALL' ||
+    assigneeFilter !== 'ALL' ||
+    priorityFilter !== 'ALL' ||
+    quickFilter !== 'ALL' ||
+    searchText.trim().length > 0;
+
+  const clearAllFilters = () => {
+    setSelectedMilestoneId('ALL');
+    setAssigneeFilter('ALL');
+    setPriorityFilter('ALL');
+    setQuickFilter('ALL');
+    setSearchText('');
+  };
+
+  const handleOpenSprintPage = (sp) => {
+    if (!sp) return;
+    if (onOpenSprint) {
+      onOpenSprint(sp);
+      return;
+    }
+    const base = location.pathname.replace(/\/+$/, '');
+    navigate(`${base}/sprints/${sp.id}`);
+  };
+
+  const handleSelectSprint = (sprintId) => {
+    if (String(sprintId) === String(selectedSprintId)) return;
+    setSelectedSprintId(sprintId);
+    clearAllFilters();
+    setDetailTaskId(null);
+    if (mode === 'sprint-page' && onOpenSprint) {
+      const sp = sprints.find((s) => String(s.id) === String(sprintId));
+      if (sp) onOpenSprint(sp);
+    }
+  };
+
   const hasOpenModal = Boolean(
-    aiMilestone ||
+    detailTaskId ||
+      aiMilestone ||
       aiSprint ||
       manualTaskMs ||
       editingTask ||
@@ -163,7 +419,6 @@ export default function ProjectSprintsBoard({
       deleteTarget ||
       isNewSprintOpen ||
       reviewModal ||
-      submitTaskModal ||
       handoverModal
   );
 
@@ -177,12 +432,52 @@ export default function ProjectSprintsBoard({
     onBoardChanged?.();
   };
 
+  const checkCanReviewTask = useCallback(
+    (task) => {
+      if (!board?.canManageAgile || !task) return false;
+      const isMy = currentUserId != null && String(task.assigneeId) === String(currentUserId);
+      return !isMy || isTopTechGovernance;
+    },
+    [board?.canManageAgile, currentUserId, isTopTechGovernance]
+  );
+
+  const openManualTaskModal = (preferredMs = null) => {
+    if (!selectedSprint) return;
+    const msList = selectedSprint.milestones || [];
+    if (msList.length === 0) {
+      toast?.show('Chưa có Milestone', 'Vui lòng tạo ít nhất 1 Milestone trong Sprint trước khi thêm Task.', 'warning');
+      setMilestoneModal({ mode: 'create', sprint: selectedSprint });
+      return;
+    }
+    const targetMs =
+      preferredMs ||
+      (selectedMilestoneId !== 'ALL'
+        ? msList.find((m) => String(m.id) === String(selectedMilestoneId))
+        : null) ||
+      msList.find((m) => (m.completionPercent || 0) < 100) ||
+      msList[0];
+
+    setManualTaskMs(targetMs);
+    setManualTaskForm({
+      milestoneId: String(targetMs.id),
+      title: '',
+      description: '',
+      requiredRole: 'BACKEND_DEV',
+      priority: 'MEDIUM',
+      estimatedHours: 6,
+      dueDate: targetMs.dueDate || '',
+      assigneeId: '',
+    });
+  };
+
   const handleCreateManualTask = async (e) => {
     e.preventDefault();
-    if (!manualTaskMs || !manualTaskForm.title.trim()) return;
+    const targetMsId = manualTaskForm.milestoneId || manualTaskMs?.id;
+    if (!targetMsId || !manualTaskForm.title.trim()) return;
+    const chosenMs = selectedMilestones.find((m) => String(m.id) === String(targetMsId)) || manualTaskMs;
     try {
       setBusyId('create-task');
-      await api.post(`/api/tech-sales/milestones/${manualTaskMs.id}/tasks/bulk-create`, {
+      await api.post(`/api/tech-sales/milestones/${targetMsId}/tasks/bulk-create`, {
         tasks: [
           {
             title: manualTaskForm.title.trim(),
@@ -190,7 +485,7 @@ export default function ProjectSprintsBoard({
             requiredRole: manualTaskForm.requiredRole,
             priority: manualTaskForm.priority,
             estimatedHours: Number(manualTaskForm.estimatedHours) || 4,
-            dueDate: manualTaskForm.dueDate || manualTaskMs.dueDate || null,
+            dueDate: manualTaskForm.dueDate || chosenMs?.dueDate || null,
             assigneeId: manualTaskForm.assigneeId ? Number(manualTaskForm.assigneeId) : null,
             aiGenerated: false,
           },
@@ -207,6 +502,7 @@ export default function ProjectSprintsBoard({
   };
 
   const openEditTask = (sp, ms, task) => {
+    setDetailTaskId(null);
     setEditingTask({ task, milestone: ms, sprint: sp, milestoneTitle: ms?.title || '' });
     setEditTaskForm({
       title: task.title || '',
@@ -216,6 +512,28 @@ export default function ProjectSprintsBoard({
       estimatedHours: task.estimatedHours ?? 4,
       dueDate: task.dueDate || ms?.dueDate || '',
       assigneeId: task.assigneeId ? String(task.assigneeId) : '',
+    });
+  };
+
+  const openApproveModal = (task) => {
+    setDetailTaskId(null);
+    setReviewModal({ task, approved: true });
+    setReviewNote('Đạt yêu cầu kỹ thuật.');
+  };
+
+  const openRejectModal = (task) => {
+    setDetailTaskId(null);
+    setReviewModal({ task, approved: false });
+    setReviewNote('');
+  };
+
+  const openDeleteTaskModal = (task) => {
+    setDetailTaskId(null);
+    setDeleteTarget({
+      type: 'TASK',
+      sprint: task._sprint || selectedSprint,
+      milestone: task._milestone,
+      task,
     });
   };
 
@@ -358,6 +676,12 @@ export default function ProjectSprintsBoard({
         setBusyId(`del-sprint-${target.sprint.id}`);
         await api.delete(`/api/tech-sales/sprints/${target.sprint.id}`);
         toast?.show('Đã xóa Sprint', `Đã xóa ${target.sprint.sprintCode} và đồng bộ lại tiến độ dự án.`, 'success');
+        setDeleteTarget(null);
+        await notifyRefresh();
+        if (mode === 'sprint-page' && String(target.sprint.id) === String(selectedSprintId)) {
+          onSprintDeleted?.(target.sprint.id);
+        }
+        return;
       } else if (target.type === 'MILESTONE') {
         setBusyId(`del-ms-${target.milestone.id}`);
         await api.delete(`/api/tech-sales/milestones/${target.milestone.id}`);
@@ -371,30 +695,6 @@ export default function ProjectSprintsBoard({
       await notifyRefresh();
     } catch (err) {
       toast?.show('Không thể xóa', err.response?.data?.message || 'Đã có lỗi xảy ra', 'error');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleQuickStatus = async (task, nextStatus, extra = {}) => {
-    try {
-      setBusyId(`st-task-${task.id}`);
-      await api.put(`/api/tech-sales/tasks/${task.id}/status`, {
-        status: nextStatus,
-        employeeNote: extra.employeeNote ?? task.employeeNote ?? null,
-        deliverableUrl: extra.deliverableUrl ?? task.deliverableUrl ?? null,
-      });
-      toast?.show(
-        'Đã cập nhật Task',
-        nextStatus === 'IN_REVIEW'
-          ? `Đã gửi duyệt "${task.title}" tới Tech Lead (Quality Gate).`
-          : `Đã chuyển "${task.title}" sang ${TASK_STATUS_META[nextStatus]?.label || nextStatus}.`,
-        'success'
-      );
-      setSubmitTaskModal(null);
-      await notifyRefresh();
-    } catch (err) {
-      toast?.show('Không thể cập nhật', err.response?.data?.message || 'Đã có lỗi xảy ra', 'error');
     } finally {
       setBusyId(null);
     }
@@ -464,7 +764,7 @@ export default function ProjectSprintsBoard({
     }
     try {
       setBusyId('create-sprint');
-      await api.post(`/api/tech-sales/projects/${projectId}/sprints`, {
+      const res = await api.post(`/api/tech-sales/projects/${projectId}/sprints`, {
         name: newSprintForm.name.trim(),
         goal: newSprintForm.goal.trim(),
         sprintType: newSprintForm.sprintType,
@@ -482,9 +782,17 @@ export default function ProjectSprintsBoard({
             weightPercent: Number(m.weightPercent) || 0,
           })),
       });
+      const createdId = res?.data?.data?.id;
       toast?.show('Đã thêm Sprint mới', `Đã khởi tạo "${newSprintForm.name.trim()}".`, 'success');
       setIsNewSprintOpen(false);
       await notifyRefresh();
+      if (createdId && mode === 'sprint-page') {
+        setSelectedSprintId(createdId);
+        clearAllFilters();
+        if (onOpenSprint) {
+          onOpenSprint({ id: createdId });
+        }
+      }
     } catch (err) {
       toast?.show('Lỗi tạo Sprint', err.response?.data?.message || 'Không thể tạo Sprint mới', 'error');
     } finally {
@@ -502,45 +810,93 @@ export default function ProjectSprintsBoard({
   }
 
   if (!board) return null;
-  const sprints = board.sprints || [];
+
+  const stMeta = selectedSprint ? SPRINT_STATUS_META[selectedSprint.status] || SPRINT_STATUS_META.PLANNED : null;
+  const isSprintEditable = Boolean(
+    selectedSprint && ['PLANNED', 'IN_PROGRESS', 'REWORK_REQUIRED'].includes(selectedSprint.status)
+  );
+  const isSprintLocked = Boolean(
+    selectedSprint && ['CLIENT_ACCEPTED', 'HANDED_OVER_TO_SALES', 'SUBMITTED_TO_CLIENT'].includes(selectedSprint.status)
+  );
+  const canMutateSprint = Boolean(board.canManageAgile && isSprintEditable);
+  const canSubmitHandover = Boolean(canMutateSprint && (selectedSprint?.progressPercent || 0) >= 100);
+
+  const isOverviewMode = mode !== 'sprint-page';
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 space-y-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-              <Layers size={18} className="text-[#1E3A8A]" />
-              <span>Lộ trình Agile Scrum · Sprints, Milestones &amp; Tasks</span>
-            </h3>
-            {board.projectTechLead && (
-              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-[#0F2557] border border-blue-300">
-                Bạn là Tech Lead dự án (Có quyền AI chia Task &amp; Duyệt Quality Gate)
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-4">
+      {/* TẦNG 1: Header tổng (chế độ overview) hoặc Thanh chuyển nhanh Sprint gọn (chế độ sprint-page) */}
+      {isOverviewMode ? (
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                <Layers size={18} className="text-[#1E3A8A]" />
+                <span>Lộ trình Agile Scrum · Danh sách Sprint</span>
+              </h3>
+              {board.projectTechLead && (
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-[#0F2557] border border-blue-300">
+                  Bạn là Tech Lead dự án (Có quyền AI chia Task &amp; Duyệt Quality Gate)
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500">
+              Chọn một Sprint để mở trang <strong>Bảng Trello chi tiết</strong> (Milestones &amp; Tasks). Tiến độ dự án:{' '}
+              <strong>{board.overallProgressPercent}%</strong>.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold tabular-nums">
+              <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200">
+                {board.coreSprintsCount} Sprint gốc
               </span>
+              {board.crSprintsCount > 0 && (
+                <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200">
+                  {board.crSprintsCount} Sprint phát sinh CR
+                </span>
+              )}
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200">
+                {board.acceptedSprintsCount}/{sprints.length} đã nghiệm thu KH
+              </span>
+            </div>
+
+            {board.canManageAgile && (
+              <button
+                type="button"
+                onClick={() => {
+                  const nextIdx = sprints.length + 1;
+                  const today = new Date().toISOString().slice(0, 10);
+                  setNewSprintForm({
+                    name: `Sprint ${nextIdx}: `,
+                    goal: '',
+                    sprintType: 'CORE',
+                    durationWeeks: 2,
+                    startDate: today,
+                    endDate: '',
+                    plannedEffortDays: 10,
+                    milestones: [{ title: '', description: '', dueDate: '', weightPercent: 100 }],
+                  });
+                  setIsNewSprintOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2557] hover:bg-blue-900 text-white text-xs font-bold shadow-2xs cursor-pointer"
+              >
+                <Plus size={14} />
+                <span>Thêm Sprint</span>
+              </button>
             )}
           </div>
-          <p className="text-xs text-slate-500">
-            Mô hình B: Mỗi Sprint có tổng trọng số Milestone độc lập ≤ 100%. Tiến độ dự án tự động đồng bộ từ dưới lên:{' '}
-            <strong>Task (Hoàn tất) → Milestone → Sprint → Dự án ({board.overallProgressPercent}%)</strong>.
-          </p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold tabular-nums">
-            <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200">
-              {board.coreSprintsCount} Sprint gốc
-            </span>
-            {board.crSprintsCount > 0 && (
-              <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200">
-                {board.crSprintsCount} Sprint phát sinh CR
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-100">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-bold text-slate-500">Chuyển nhanh Sprint:</span>
+            {board.projectTechLead && (
+              <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-[#0F2557] border border-blue-200">
+                Tech Lead dự án
               </span>
             )}
-            <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200">
-              {board.acceptedSprintsCount}/{sprints.length} đã nghiệm thu KH
-            </span>
           </div>
-
           {board.canManageAgile && (
             <button
               type="button"
@@ -559,17 +915,17 @@ export default function ProjectSprintsBoard({
                 });
                 setIsNewSprintOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2557] hover:bg-blue-900 text-white text-xs font-bold shadow-2xs cursor-pointer"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#0F2557] hover:bg-blue-900 text-white text-xs font-bold cursor-pointer"
             >
-              <Plus size={14} />
+              <Plus size={13} />
               <span>Thêm Sprint</span>
             </button>
           )}
         </div>
-      </div>
+      )}
 
       {/* Empty state */}
-      {sprints.length === 0 ? (
+      {sprints.length === 0 || !selectedSprint ? (
         <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-8 text-center space-y-2">
           <p className="text-xs font-semibold text-slate-600">
             Dự án này chưa có Sprint Agile Scrum nào được thiết lập.
@@ -580,452 +936,960 @@ export default function ProjectSprintsBoard({
               : 'Quản lý dự án hoặc Tech Lead sẽ thiết lập các Sprint triển khai tại đây.'}
           </p>
         </div>
-      ) : (
-        <div className="space-y-4">
+      ) : isOverviewMode ? (
+        /* CHẾ ĐỘ OVERVIEW: Lưới thẻ Danh sách các Sprint */
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {sprints.map((sp) => {
-            const stMeta = SPRINT_STATUS_META[sp.status] || SPRINT_STATUS_META.PLANNED;
-            const isSprintEditable = ['PLANNED', 'IN_PROGRESS', 'REWORK_REQUIRED'].includes(sp.status);
-            const isSprintLocked = ['CLIENT_ACCEPTED', 'HANDED_OVER_TO_SALES', 'SUBMITTED_TO_CLIENT'].includes(sp.status);
-            const canMutateSprint = board.canManageAgile && isSprintEditable;
-            const canSubmitHandover = canMutateSprint && sp.progressPercent >= 100;
+            const meta = SPRINT_STATUS_META[sp.status] || SPRINT_STATUS_META.PLANNED;
+            const isCr = sp.sprintType === 'CHANGE_REQUEST';
+            const editable = ['PLANNED', 'IN_PROGRESS', 'REWORK_REQUIRED'].includes(sp.status);
+            const locked = ['CLIENT_ACCEPTED', 'HANDED_OVER_TO_SALES', 'SUBMITTED_TO_CLIENT'].includes(sp.status);
+            const canMutateThis = Boolean(board.canManageAgile && editable);
+            const canHandoverThis = Boolean(canMutateThis && (sp.progressPercent || 0) >= 100);
+            const msList = sp.milestones || [];
+            const previewMs = msList.slice(0, 3);
+            const extraMs = Math.max(0, msList.length - previewMs.length);
 
             return (
               <div
                 key={sp.id}
-                className="rounded-2xl border border-slate-200 overflow-hidden bg-slate-50/40"
+                role="button"
+                tabIndex={0}
+                onClick={() => handleOpenSprintPage(sp)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleOpenSprintPage(sp);
+                  }
+                }}
+                className="group rounded-2xl border border-slate-200 bg-white hover:border-[#0F2557]/50 hover:shadow-md transition p-4 flex flex-col justify-between gap-3 cursor-pointer"
               >
-                {/* Sprint Header */}
-                <div className="p-4 bg-white border-b border-slate-200 space-y-2.5">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span
-                          className={`font-mono text-[11px] font-extrabold px-2.5 py-0.5 rounded-lg text-white ${
-                            sp.sprintType === 'CHANGE_REQUEST' ? 'bg-amber-600' : 'bg-[#0F2557]'
-                          }`}
-                        >
-                          {sp.sprintCode}
-                        </span>
-                        <span
-                          className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
-                            sp.sprintType === 'CHANGE_REQUEST'
-                              ? 'bg-amber-50 text-amber-800 border-amber-200'
-                              : 'bg-blue-50 text-blue-800 border-blue-200'
-                          }`}
-                        >
-                          {sp.sprintType === 'CHANGE_REQUEST'
-                            ? `Sprint Phát sinh${sp.sourceChangeRequestCode ? ` (${sp.sourceChangeRequestCode})` : ''}`
-                            : 'Hợp đồng gốc'}
-                        </span>
-                        <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${stMeta.badge}`}>
-                          {stMeta.label}
-                        </span>
-                        {sp.aiGenerated && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
-                            <Sparkles size={10} />
-                            AI đề xuất
-                          </span>
-                        )}
-                        {isSprintLocked && (
-                          <span
-                            title={
-                              sp.status === 'CLIENT_ACCEPTED'
-                                ? 'Sprint đã được khách hàng nghiệm thu — hệ thống đã ẩn và khóa toàn bộ thao tác Sửa/Xóa trên Sprint, Milestone và Task.'
-                                : 'Sprint đang chờ bàn giao / nghiệm thu với khách hàng — tạm khóa thao tác Sửa/Xóa.'
-                            }
-                            className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200"
-                          >
-                            <Lock size={10} />
-                            {sp.status === 'CLIENT_ACCEPTED' ? 'Đã khóa nghiệm thu' : 'Đang bàn giao · Khóa sửa/xóa'}
-                          </span>
-                        )}
-                      </div>
-                      <h4 className="text-sm font-extrabold text-slate-900">{sp.name}</h4>
-                      {sp.goal && <p className="text-xs text-slate-600">{sp.goal}</p>}
-                    </div>
-
-                    <div className="text-right space-y-1 shrink-0 tabular-nums">
-                      <p className="text-base font-black text-[#0F2557]">{sp.progressPercent}%</p>
-                      <p className="text-[11px] text-slate-500">
-                        {formatDateVN(sp.startDate)} → {formatDateVN(sp.endDate)} · {sp.plannedEffortDays} ngày công
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        Tasks: <strong className="text-slate-800">{sp.doneTasksCount}/{sp.totalTasksCount}</strong>
-                        {sp.inReviewTasksCount > 0 && (
-                          <span className="ml-1.5 text-amber-700 font-bold">
-                            ({sp.inReviewTasksCount} chờ duyệt)
-                          </span>
-                        )}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Sprint progress bar */}
-                  <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${
-                        sp.status === 'CLIENT_ACCEPTED'
-                          ? 'bg-emerald-600'
-                          : sp.status === 'REWORK_REQUIRED'
-                          ? 'bg-rose-500'
-                          : 'bg-[#1E3A8A]'
-                      }`}
-                      style={{ width: `${sp.progressPercent}%` }}
-                    />
-                  </div>
-
-                  {/* Banners: Rework / Client Accepted / Handover Button */}
-                  {sp.status === 'REWORK_REQUIRED' && sp.salesAcceptanceNote && (
-                    <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-900 flex items-start gap-2">
-                      <AlertTriangle size={15} className="text-rose-600 shrink-0 mt-0.5" />
-                      <div>
-                        <strong>Phòng Kinh doanh yêu cầu sửa lại (Lần {sp.reworkCount || 1}):</strong>{' '}
-                        {sp.salesAcceptanceNote}
-                      </div>
-                    </div>
-                  )}
-
-                  {sp.status === 'CLIENT_ACCEPTED' && (
-                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs text-emerald-900 flex items-center justify-between gap-2 flex-wrap">
-                      <span>
-                        <strong className="text-emerald-800">Khách hàng đã nghiệm thu:</strong>{' '}
-                        {sp.clientAcceptanceEvidence || sp.salesAcceptanceNote || 'Đạt yêu cầu'}
+                <div className="space-y-2.5">
+                  {/* Hàng badge */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                      <span
+                        className={`font-mono text-[11px] font-extrabold px-2.5 py-0.5 rounded-lg text-white ${
+                          isCr ? 'bg-amber-600' : 'bg-[#0F2557]'
+                        }`}
+                      >
+                        {sp.sprintCode}
                       </span>
-                      {sp.acceptedByName && (
-                        <span className="text-[11px] text-emerald-700">Xác nhận bởi {sp.acceptedByName}</span>
+                      <span
+                        className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border ${
+                          isCr
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : 'bg-blue-50 text-blue-800 border-blue-200'
+                        }`}
+                      >
+                        {isCr ? 'Phát sinh CR' : 'Hợp đồng gốc'}
+                      </span>
+                      <span className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border ${meta.badge}`}>
+                        {meta.label}
+                      </span>
+                      {sp.aiGenerated && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                          <Sparkles size={9} />
+                          AI
+                        </span>
+                      )}
+                      {locked && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                          <Lock size={9} />
+                          {sp.status === 'CLIENT_ACCEPTED' ? 'Đã khóa' : 'Bàn giao'}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-base font-black text-[#0F2557] tabular-nums shrink-0">
+                      {sp.progressPercent}%
+                    </span>
+                  </div>
+
+                  {/* Tiêu đề & mục tiêu */}
+                  <div className="space-y-1">
+                    <h4 className="text-sm font-extrabold text-slate-900 group-hover:text-[#0F2557] transition-colors leading-snug">
+                      {sp.name}
+                    </h4>
+                    {sp.goal && (
+                      <p className="text-[11.5px] text-slate-500 line-clamp-2 leading-relaxed">{sp.goal}</p>
+                    )}
+                  </div>
+
+                  {/* Thanh tiến độ */}
+                  <div className="space-y-1.5">
+                    <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          sp.status === 'CLIENT_ACCEPTED'
+                            ? 'bg-emerald-600'
+                            : sp.status === 'REWORK_REQUIRED'
+                              ? 'bg-rose-500'
+                              : isCr
+                                ? 'bg-amber-500'
+                                : 'bg-[#1E3A8A]'
+                        }`}
+                        style={{ width: `${sp.progressPercent || 0}%` }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums">
+                      <span className="inline-flex items-center gap-1">
+                        <Calendar size={11} className="text-slate-400" />
+                        <span>
+                          {formatDateVN(sp.startDate)} → {formatDateVN(sp.endDate)} · {sp.plannedEffortDays} ngày công
+                        </span>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-slate-700">
+                          {msList.length} mốc · {sp.doneTasksCount}/{sp.totalTasksCount} Task
+                        </span>
+                        {sp.inReviewTasksCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-extrabold">
+                            {sp.inReviewTasksCount} chờ duyệt
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Xem trước Milestones */}
+                  {previewMs.length > 0 && (
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {previewMs.map((ms, idx) => {
+                        const c = MILESTONE_PALETTE[idx % MILESTONE_PALETTE.length];
+                        return (
+                          <span
+                            key={ms.id}
+                            title={`${ms.title} (${ms.completionPercent}%)`}
+                            className={`inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-md border max-w-[190px] ${c.pill}`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${c.dot}`} />
+                            <span className="truncate">{ms.title}</span>
+                          </span>
+                        );
+                      })}
+                      {extraMs > 0 && (
+                        <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200">
+                          +{extraMs} mốc
+                        </span>
                       )}
                     </div>
                   )}
 
-                  {(canMutateSprint ||
-                    canSubmitHandover ||
-                    sp.status === 'HANDED_OVER_TO_SALES' ||
-                    sp.status === 'SUBMITTED_TO_CLIENT' ||
-                    sp.demoUrl) && (
-                    <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
-                      <span className="text-[11px] text-slate-500">
-                        Tổng trọng số Milestone trong Sprint: <strong>{sp.totalWeightPercent}% / 100%</strong>
-                        {sp.demoUrl && (
-                          <a
-                            href={sp.demoUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="ml-3 inline-flex items-center gap-1 text-blue-700 font-semibold hover:underline"
-                          >
-                            <span>Link Demo / Staging</span>
-                            <ExternalLink size={11} />
-                          </a>
-                        )}
+                  {/* Banner trạng thái ngắn */}
+                  {sp.status === 'REWORK_REQUIRED' && sp.salesAcceptanceNote && (
+                    <div className="rounded-lg bg-rose-50 border border-rose-200 px-2.5 py-1.5 text-[11px] text-rose-800 flex items-start gap-1.5">
+                      <AlertTriangle size={12} className="text-rose-600 shrink-0 mt-0.5" />
+                      <span className="line-clamp-1">
+                        <strong>Cần sửa lại:</strong> {sp.salesAcceptanceNote}
                       </span>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {canMutateSprint && (sp.totalWeightPercent || 0) < 100 && (
-                          <button
-                            type="button"
-                            onClick={() => setMilestoneModal({ mode: 'create', sprint: sp })}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-blue-50 text-[#0F2557] border border-blue-200 text-xs font-bold transition cursor-pointer"
-                            title="Thêm Milestone mới vào Sprint này"
-                          >
-                            <Plus size={13} />
-                            <span>Thêm Milestone</span>
-                          </button>
-                        )}
-                        {canMutateSprint && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => setEditingSprint(sp)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-800 border border-slate-200 hover:border-blue-200 text-xs font-bold transition cursor-pointer"
-                              title={`Chỉnh sửa thông tin ${sp.sprintCode}`}
-                              aria-label={`Sửa Sprint ${sp.sprintCode}`}
-                            >
-                              <Pencil size={12} />
-                              <span>Sửa Sprint</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget({ type: 'SPRINT', sprint: sp })}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold transition cursor-pointer"
-                              title={`Xóa ${sp.sprintCode}`}
-                              aria-label={`Xóa Sprint ${sp.sprintCode}`}
-                            >
-                              <Trash2 size={12} />
-                              <span>Xóa Sprint</span>
-                            </button>
-                          </>
-                        )}
-                        {canMutateSprint && (sp.milestones || []).length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setAiSprint(sp)}
-                            title="AI chia Task & Phân công tổng hợp cho tất cả Milestone trong Sprint này (phân tách chặt theo từng Milestone)"
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#0F2557] to-[#1D4ED8] hover:from-blue-950 hover:to-blue-800 text-white text-xs font-bold shadow-xs transition cursor-pointer"
-                          >
-                            <Sparkles size={13} />
-                            <span>AI chia Task &amp; Phân công (cả Sprint)</span>
-                          </button>
-                        )}
-                        {canSubmitHandover && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setHandoverModal(sp);
-                              setHandoverNote(`Đã hoàn tất 100% các mốc của ${sp.name}, sẵn sàng nghiệm thu.`);
-                              setDemoUrl(sp.demoUrl || '');
-                            }}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
-                          >
-                            <Send size={13} />
-                            <span>Bàn giao Sprint sang Kinh doanh</span>
-                          </button>
-                        )}
-                      </div>
+                    </div>
+                  )}
+                  {sp.status === 'CLIENT_ACCEPTED' && (
+                    <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-[11px] text-emerald-800 flex items-center gap-1.5">
+                      <CheckCircle2 size={12} className="text-emerald-600 shrink-0" />
+                      <span className="truncate">
+                        {sp.clientAcceptanceEvidence || sp.salesAcceptanceNote || 'Khách hàng đã nghiệm thu'}
+                      </span>
                     </div>
                   )}
                 </div>
 
-                {/* Milestones & Tasks inside Sprint */}
-                <div className="p-4 space-y-3">
-                  {(sp.milestones || []).length === 0 ? (
-                    <div className="text-xs text-slate-400 italic text-center py-3 space-y-2">
-                      <p>Chưa có Milestone trong Sprint này.</p>
-                      {canMutateSprint && (
+                {/* Chân thẻ */}
+                <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5">
+                    {canMutateThis && (
+                      <>
                         <button
                           type="button"
-                          onClick={() => setMilestoneModal({ mode: 'create', sprint: sp })}
-                          className="not-italic inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white hover:bg-blue-50 text-[#0F2557] border border-blue-200 text-[11px] font-bold cursor-pointer"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingSprint(sp);
+                          }}
+                          title={`Chỉnh sửa ${sp.sprintCode}`}
+                          aria-label={`Sửa Sprint ${sp.sprintCode}`}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-600 hover:text-blue-800 border border-slate-200 text-[11px] font-bold cursor-pointer"
                         >
-                          <Plus size={12} />
-                          <span>Thêm Milestone đầu tiên</span>
+                          <Pencil size={11} />
+                          <span>Sửa</span>
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeleteTarget({ type: 'SPRINT', sprint: sp });
+                          }}
+                          title={`Xóa ${sp.sprintCode}`}
+                          aria-label={`Xóa Sprint ${sp.sprintCode}`}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-50 hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200 text-[11px] font-bold cursor-pointer"
+                        >
+                          <Trash2 size={11} />
+                          <span>Xóa</span>
+                        </button>
+                      </>
+                    )}
+                    {canHandoverThis && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setHandoverModal(sp);
+                          setHandoverNote(`Đã hoàn tất 100% các mốc của ${sp.name}, sẵn sàng nghiệm thu.`);
+                          setDemoUrl(sp.demoUrl || '');
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        <Send size={11} />
+                        <span>Bàn giao KD</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#0F2557] group-hover:translate-x-0.5 transition-transform ml-auto">
+                    <LayoutGrid size={13} />
+                    <span>Mở bảng Trello</span>
+                    <ArrowRight size={13} />
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {/* Thanh chọn Sprint dạng Tab / Pill */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            {sprints.map((sp) => {
+              const isSelected = sp.id === selectedSprint.id;
+              const isCr = sp.sprintType === 'CHANGE_REQUEST';
+              const meta = SPRINT_STATUS_META[sp.status] || SPRINT_STATUS_META.PLANNED;
+              const locked = ['CLIENT_ACCEPTED', 'HANDED_OVER_TO_SALES', 'SUBMITTED_TO_CLIENT'].includes(sp.status);
+              return (
+                <button
+                  key={sp.id}
+                  type="button"
+                  onClick={() => handleSelectSprint(sp.id)}
+                  title={`${sp.sprintCode}: ${sp.name} — ${meta.label} (${sp.progressPercent}%)`}
+                  className={`shrink-0 inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs transition cursor-pointer ${
+                    isSelected
+                      ? isCr
+                        ? 'bg-amber-600 text-white border-amber-700 shadow-sm'
+                        : 'bg-[#0F2557] text-white border-[#0F2557] shadow-sm'
+                      : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      isSelected ? 'bg-white' : meta.dot
+                    }`}
+                  />
+                  <span className="font-mono font-extrabold text-[11px]">{sp.sprintCode}</span>
+                  <span className="max-w-[160px] truncate font-semibold">{sp.name}</span>
+                  <span
+                    className={`text-[10.5px] font-extrabold tabular-nums px-1.5 py-0.5 rounded-md ${
+                      isSelected ? 'bg-white/20 text-white' : 'bg-white text-slate-700 border border-slate-200/80'
+                    }`}
+                  >
+                    {sp.progressPercent}%
+                  </span>
+                  {sp.inReviewTasksCount > 0 && (
+                    <span
+                      title={`${sp.inReviewTasksCount} Task đang chờ duyệt`}
+                      className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full tabular-nums ${
+                        isSelected ? 'bg-amber-400 text-slate-950' : 'bg-amber-100 text-amber-800 border border-amber-300'
+                      }`}
+                    >
+                      {sp.inReviewTasksCount} chờ duyệt
+                    </span>
+                  )}
+                  {locked && (
+                    <Lock
+                      size={11}
+                      className={isSelected ? 'text-emerald-300' : 'text-emerald-600'}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* TẦNG 2: Header Sprint đang chọn */}
+          <div className="rounded-2xl border border-slate-200 bg-slate-50/40 overflow-hidden">
+            <div className="p-4 bg-white border-b border-slate-200 space-y-2.5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span
+                      className={`font-mono text-[11px] font-extrabold px-2.5 py-0.5 rounded-lg text-white ${
+                        selectedSprint.sprintType === 'CHANGE_REQUEST' ? 'bg-amber-600' : 'bg-[#0F2557]'
+                      }`}
+                    >
+                      {selectedSprint.sprintCode}
+                    </span>
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                        selectedSprint.sprintType === 'CHANGE_REQUEST'
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : 'bg-blue-50 text-blue-800 border-blue-200'
+                      }`}
+                    >
+                      {selectedSprint.sprintType === 'CHANGE_REQUEST'
+                        ? `Sprint Phát sinh${
+                            selectedSprint.sourceChangeRequestCode
+                              ? ` (${selectedSprint.sourceChangeRequestCode})`
+                              : ''
+                          }`
+                        : 'Hợp đồng gốc'}
+                    </span>
+                    <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${stMeta.badge}`}>
+                      {stMeta.label}
+                    </span>
+                    {selectedSprint.aiGenerated && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        <Sparkles size={10} />
+                        AI đề xuất
+                      </span>
+                    )}
+                    {isSprintLocked && (
+                      <span
+                        title={
+                          selectedSprint.status === 'CLIENT_ACCEPTED'
+                            ? 'Sprint đã được khách hàng nghiệm thu — hệ thống đã ẩn và khóa toàn bộ thao tác Sửa/Xóa trên Sprint, Milestone và Task.'
+                            : 'Sprint đang chờ bàn giao / nghiệm thu với khách hàng — tạm khóa thao tác Sửa/Xóa.'
+                        }
+                        className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200"
+                      >
+                        <Lock size={10} />
+                        {selectedSprint.status === 'CLIENT_ACCEPTED'
+                          ? 'Đã khóa nghiệm thu'
+                          : 'Đang bàn giao · Khóa sửa/xóa'}
+                      </span>
+                    )}
+                  </div>
+                  <h4 className="text-sm font-extrabold text-slate-900">{selectedSprint.name}</h4>
+                  {selectedSprint.goal && <p className="text-xs text-slate-600">{selectedSprint.goal}</p>}
+                </div>
+
+                <div className="text-right space-y-0.5 shrink-0 tabular-nums">
+                  <p className="text-lg font-black text-[#0F2557] leading-tight">{selectedSprint.progressPercent}%</p>
+                  <p className="text-[11px] text-slate-500">
+                    {formatDateVN(selectedSprint.startDate)} → {formatDateVN(selectedSprint.endDate)} ·{' '}
+                    {selectedSprint.plannedEffortDays} ngày công
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Tasks: <strong className="text-slate-800">{selectedSprint.doneTasksCount}/{selectedSprint.totalTasksCount}</strong>
+                    {selectedSprint.inReviewTasksCount > 0 && (
+                      <span className="ml-1.5 text-amber-700 font-bold">
+                        ({selectedSprint.inReviewTasksCount} chờ duyệt)
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    selectedSprint.status === 'CLIENT_ACCEPTED'
+                      ? 'bg-emerald-600'
+                      : selectedSprint.status === 'REWORK_REQUIRED'
+                        ? 'bg-rose-500'
+                        : 'bg-[#1E3A8A]'
+                  }`}
+                  style={{ width: `${selectedSprint.progressPercent}%` }}
+                />
+              </div>
+
+              {selectedSprint.status === 'REWORK_REQUIRED' && selectedSprint.salesAcceptanceNote && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs text-rose-900 flex items-start gap-2">
+                  <AlertTriangle size={15} className="text-rose-600 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>Phòng Kinh doanh yêu cầu sửa lại (Lần {selectedSprint.reworkCount || 1}):</strong>{' '}
+                    {selectedSprint.salesAcceptanceNote}
+                  </div>
+                </div>
+              )}
+
+              {selectedSprint.status === 'CLIENT_ACCEPTED' && (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs text-emerald-900 flex items-center justify-between gap-2 flex-wrap">
+                  <span>
+                    <strong className="text-emerald-800">Khách hàng đã nghiệm thu:</strong>{' '}
+                    {selectedSprint.clientAcceptanceEvidence || selectedSprint.salesAcceptanceNote || 'Đạt yêu cầu'}
+                  </span>
+                  {selectedSprint.acceptedByName && (
+                    <span className="text-[11px] text-emerald-700">Xác nhận bởi {selectedSprint.acceptedByName}</span>
+                  )}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
+                <span className="text-[11px] text-slate-500">
+                  Tổng trọng số Milestone: <strong className="text-slate-700">{selectedSprint.totalWeightPercent}% / 100%</strong>
+                  {selectedSprint.demoUrl && (
+                    <a
+                      href={selectedSprint.demoUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="ml-3 inline-flex items-center gap-1 text-blue-700 font-semibold hover:underline"
+                    >
+                      <span>Link Demo / Staging</span>
+                      <ExternalLink size={11} />
+                    </a>
+                  )}
+                </span>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {canMutateSprint && (selectedSprint.totalWeightPercent || 0) < 100 && (
+                    <button
+                      type="button"
+                      onClick={() => setMilestoneModal({ mode: 'create', sprint: selectedSprint })}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-blue-50 text-[#0F2557] border border-blue-200 text-xs font-bold transition cursor-pointer"
+                    >
+                      <Plus size={13} />
+                      <span>Thêm Milestone</span>
+                    </button>
+                  )}
+                  {canMutateSprint && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setEditingSprint(selectedSprint)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-800 border border-slate-200 hover:border-blue-200 text-xs font-bold transition cursor-pointer"
+                        aria-label={`Sửa Sprint ${selectedSprint.sprintCode}`}
+                      >
+                        <Pencil size={12} />
+                        <span>Sửa Sprint</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget({ type: 'SPRINT', sprint: selectedSprint })}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold transition cursor-pointer"
+                        aria-label={`Xóa Sprint ${selectedSprint.sprintCode}`}
+                      >
+                        <Trash2 size={12} />
+                        <span>Xóa Sprint</span>
+                      </button>
+                    </>
+                  )}
+                  {canMutateSprint && selectedMilestones.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setAiSprint(selectedSprint)}
+                      title="AI chia Task & Phân công tổng hợp cho tất cả Milestone trong Sprint này"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#0F2557] to-[#1D4ED8] hover:from-blue-950 hover:to-blue-800 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                    >
+                      <Sparkles size={13} />
+                      <span>AI chia Task (cả Sprint)</span>
+                    </button>
+                  )}
+                  {canSubmitHandover && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHandoverModal(selectedSprint);
+                        setHandoverNote(
+                          `Đã hoàn tất 100% các mốc của ${selectedSprint.name}, sẵn sàng nghiệm thu.`
+                        );
+                        setDemoUrl(selectedSprint.demoUrl || '');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                    >
+                      <Send size={13} />
+                      <span>Bàn giao sang Kinh doanh</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 space-y-4">
+              {/* TẦNG 3: Dải thẻ Milestone ngang (bấm để lọc Trello Board) */}
+              {selectedMilestones.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 bg-white px-4 py-4 text-center text-xs text-slate-500 space-y-2">
+                  <p>Chưa có Milestone nào trong {selectedSprint.sprintCode}.</p>
+                  {canMutateSprint && (
+                    <button
+                      type="button"
+                      onClick={() => setMilestoneModal({ mode: 'create', sprint: selectedSprint })}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#0F2557] border border-blue-200 font-bold cursor-pointer"
+                    >
+                      <Plus size={12} />
+                      <span>Thêm Milestone đầu tiên</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1">
+                  {/* Thẻ Tất cả Milestone */}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMilestoneId('ALL')}
+                    className={`shrink-0 w-[160px] rounded-xl border bg-white p-3 text-left flex flex-col justify-between gap-2 transition cursor-pointer ${
+                      selectedMilestoneId === 'ALL'
+                        ? 'border-[#0F2557] ring-2 ring-[#0F2557]/15 shadow-xs'
+                        : 'border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-500">
+                        Toàn cảnh Sprint
+                      </span>
+                      <Flag size={13} className={selectedMilestoneId === 'ALL' ? 'text-[#0F2557]' : 'text-slate-400'} />
                     </div>
-                  ) : (
-                    sp.milestones.map((ms) => (
+                    <div>
+                      <p className="text-xs font-extrabold text-slate-900">Tất cả Milestone</p>
+                      <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                        {selectedMilestones.length} mốc · {allSprintTasks.length} Task
+                      </p>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#0F2557]"
+                        style={{ width: `${selectedSprint.progressPercent || 0}%` }}
+                      />
+                    </div>
+                  </button>
+
+                  {/* Các thẻ Milestone */}
+                  {selectedMilestones.map((ms, idx) => {
+                    const color = MILESTONE_PALETTE[idx % MILESTONE_PALETTE.length];
+                    const isActiveMs = String(selectedMilestoneId) === String(ms.id);
+                    const msTaskCount = (ms.tasks || []).length;
+                    const msDoneCount = (ms.tasks || []).filter((t) => t.status === 'DONE').length;
+
+                    return (
                       <div
                         key={ms.id}
-                        className="rounded-xl border border-slate-200 bg-white p-4 space-y-3"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() =>
+                          setSelectedMilestoneId((prev) => (String(prev) === String(ms.id) ? 'ALL' : ms.id))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedMilestoneId((prev) => (String(prev) === String(ms.id) ? 'ALL' : ms.id));
+                          }
+                        }}
+                        className={`shrink-0 min-w-[265px] max-w-[310px] rounded-xl border bg-white p-3 flex flex-col justify-between gap-2 transition cursor-pointer ${
+                          isActiveMs
+                            ? `${color.activeBorder} shadow-xs`
+                            : 'border-slate-200 hover:border-slate-300'
+                        }`}
                       >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="space-y-1 min-w-0 flex-1">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <Flag size={13} className="text-blue-600 shrink-0" />
-                              <span className="text-xs font-extrabold text-slate-900">{ms.title}</span>
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-[#0F2557] border border-blue-200 tabular-nums">
-                                Trọng số {ms.weightPercent}%
-                              </span>
-                              <span className="text-[11px] font-extrabold text-[#0F2557] tabular-nums">
-                                · {ms.completionPercent}%
+                        <div className="space-y-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${color.dot}`} />
+                              <span className="text-xs font-extrabold text-slate-900 truncate" title={ms.title}>
+                                {ms.title}
                               </span>
                             </div>
-                            {ms.description && (
-                              <p className="text-[11px] text-slate-600">{ms.description}</p>
-                            )}
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                            <span className="text-[11px] text-slate-500 mr-1 tabular-nums">
-                              Hạn: {formatDateVN(ms.dueDate)}
+                            <span className="text-[11px] font-black text-[#0F2557] tabular-nums shrink-0">
+                              {ms.completionPercent}%
                             </span>
-                            {onOpenDod && (
-                              <button
-                                type="button"
-                                onClick={() => onOpenDod(ms, sp)}
-                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
-                                  ms.dodPendingRequiredCount > 0
-                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                                }`}
-                              >
-                                <ListChecks size={12} />
-                                <span>DoD {ms.dodCompletedCount}/{ms.dodTotalCount}</span>
-                              </button>
-                            )}
-                            {canMutateSprint && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => setAiMilestone(ms)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#0F2557] to-blue-700 hover:opacity-95 text-white text-[11px] font-bold shadow-2xs cursor-pointer"
-                                >
-                                  <Sparkles size={12} />
-                                  <span>AI chia Task &amp; Phân công</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setManualTaskMs(ms);
-                                    setManualTaskForm({
-                                      title: '',
-                                      description: '',
-                                      requiredRole: 'BACKEND_DEV',
-                                      priority: 'MEDIUM',
-                                      estimatedHours: 6,
-                                      dueDate: ms.dueDate || '',
-                                      assigneeId: '',
-                                    });
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer"
-                                >
-                                  <Plus size={12} />
-                                  <span>Thêm Task</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setMilestoneModal({ mode: 'edit', sprint: sp, milestone: ms })}
-                                  className="p-1.5 text-slate-400 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer"
-                                  title="Sửa Milestone"
-                                  aria-label={`Sửa Milestone ${ms.title}`}
-                                >
-                                  <Pencil size={13} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setDeleteTarget({ type: 'MILESTONE', sprint: sp, milestone: ms })}
-                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
-                                  title="Xóa Milestone"
-                                  aria-label={`Xóa Milestone ${ms.title}`}
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              </>
-                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 text-[10.5px] text-slate-500 tabular-nums flex-wrap">
+                            <span className={`px-1.5 py-0.5 rounded font-bold border ${color.pill}`}>
+                              Trọng số {ms.weightPercent}%
+                            </span>
+                            <span>
+                              {msDoneCount}/{msTaskCount} task
+                            </span>
+                            <span>· Hạn {formatDateVN(ms.dueDate).slice(0, 5)}</span>
                           </div>
                         </div>
 
-                        {/* Tasks list */}
-                        {(ms.tasks || []).length === 0 ? (
-                          <div className="rounded-lg bg-slate-50 border border-dashed border-slate-200 px-3 py-2.5 text-[11px] text-slate-500 flex items-center justify-between">
-                            <span>Chưa có Task con trong Milestone này.</span>
-                            {canMutateSprint && (
+                        <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${
+                              ms.completionPercent >= 100 ? 'bg-emerald-500' : color.bar
+                            }`}
+                            style={{ width: `${ms.completionPercent || 0}%` }}
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between gap-1.5 pt-0.5 flex-wrap">
+                          {onOpenDod ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenDod(ms, selectedSprint);
+                              }}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold border cursor-pointer ${
+                                ms.dodPendingRequiredCount > 0
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              <ListChecks size={11} />
+                              <span>DoD {ms.dodCompletedCount}/{ms.dodTotalCount}</span>
+                            </button>
+                          ) : (
+                            <span />
+                          )}
+
+                          {canMutateSprint && (
+                            <div className="flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() => setAiMilestone(ms)}
-                                className="font-bold text-blue-700 hover:underline cursor-pointer"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setAiMilestone(ms);
+                                }}
+                                title="AI chia Task & Phân công cho Milestone này"
+                                className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-[#0F2557] hover:bg-blue-900 text-white text-[10px] font-bold cursor-pointer"
                               >
-                                Dùng AI chia Task ngay →
+                                <Sparkles size={10} />
+                                <span>AI</span>
                               </button>
-                            )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openManualTaskModal(ms);
+                                }}
+                                title="Thêm Task vào Milestone này"
+                                className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer"
+                              >
+                                <Plus size={10} />
+                                <span>Task</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setMilestoneModal({ mode: 'edit', sprint: selectedSprint, milestone: ms });
+                                }}
+                                title="Sửa Milestone"
+                                aria-label={`Sửa Milestone ${ms.title}`}
+                                className="p-1 text-slate-400 hover:text-blue-700 hover:bg-blue-50 rounded-md cursor-pointer"
+                              >
+                                <Pencil size={11.5} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDeleteTarget({ type: 'MILESTONE', sprint: selectedSprint, milestone: ms });
+                                }}
+                                title="Xóa Milestone"
+                                aria-label={`Xóa Milestone ${ms.title}`}
+                                className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md cursor-pointer"
+                              >
+                                <Trash2 size={11.5} />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* TẦNG 4: Thanh công cụ lọc nhanh + chuyển đổi Bảng Trello / Danh sách */}
+              <div className="bg-white rounded-xl border border-slate-200 p-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
+                  {/* Tìm kiếm */}
+                  <div className="relative flex-1 min-w-[180px] max-w-[260px]">
+                    <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={searchText}
+                      onChange={(e) => setSearchText(e.target.value)}
+                      placeholder="Tìm tên Task, mô tả..."
+                      className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs focus:bg-white focus:border-blue-400 outline-none"
+                    />
+                    {searchText && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchText('')}
+                        aria-label="Xóa từ khóa tìm kiếm"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Lọc theo Avatar người phụ trách */}
+                  {(sprintAssignees.list.length > 0 || sprintAssignees.hasUnassigned) && (
+                    <div className="flex items-center gap-1" title="Lọc theo người phụ trách">
+                      {sprintAssignees.list.map((person) => {
+                        const active = assigneeFilter === person.id;
+                        return (
+                          <button
+                            key={person.id}
+                            type="button"
+                            onClick={() => setAssigneeFilter((prev) => (prev === person.id ? 'ALL' : person.id))}
+                            title={`${person.name} (${person.count} Task)`}
+                            className={`w-7 h-7 rounded-full text-[10px] font-extrabold flex items-center justify-center border transition cursor-pointer ${
+                              active
+                                ? 'bg-[#0F2557] text-white border-[#0F2557] ring-2 ring-blue-400/50 scale-105'
+                                : 'bg-slate-100 hover:bg-blue-50 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {getInitials(person.name)}
+                          </button>
+                        );
+                      })}
+                      {sprintAssignees.hasUnassigned && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAssigneeFilter((prev) => (prev === 'UNASSIGNED' ? 'ALL' : 'UNASSIGNED'))
+                          }
+                          title="Lọc Task chưa phân công"
+                          className={`px-2 h-7 rounded-full text-[10.5px] font-bold border border-dashed transition cursor-pointer ${
+                            assigneeFilter === 'UNASSIGNED'
+                              ? 'bg-slate-800 text-white border-slate-800'
+                              : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-300'
+                          }`}
+                        >
+                          Chưa gán
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Lọc Độ ưu tiên */}
+                  <select
+                    value={priorityFilter}
+                    onChange={(e) => setPriorityFilter(e.target.value)}
+                    aria-label="Lọc theo độ ưu tiên"
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 focus:bg-white focus:border-blue-400 outline-none cursor-pointer"
+                  >
+                    <option value="ALL">Mọi ưu tiên</option>
+                    <option value="CRITICAL">Khẩn cấp</option>
+                    <option value="HIGH">Cao</option>
+                    <option value="MEDIUM">Trung bình</option>
+                    <option value="LOW">Thấp</option>
+                  </select>
+
+                  {/* Chip lọc nhanh: Cần duyệt / Quá hạn */}
+                  <button
+                    type="button"
+                    onClick={() => setQuickFilter((p) => (p === 'IN_REVIEW' ? 'ALL' : 'IN_REVIEW'))}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                      quickFilter === 'IN_REVIEW'
+                        ? 'bg-amber-500 text-white border-amber-600'
+                        : 'bg-amber-50/70 hover:bg-amber-100 text-amber-800 border-amber-200'
+                    }`}
+                  >
+                    <span>Cần duyệt</span>
+                    <span className="tabular-nums">({inReviewCount})</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setQuickFilter((p) => (p === 'OVERDUE' ? 'ALL' : 'OVERDUE'))}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                      quickFilter === 'OVERDUE'
+                        ? 'bg-rose-600 text-white border-rose-700'
+                        : 'bg-rose-50/70 hover:bg-rose-100 text-rose-700 border-rose-200'
+                    }`}
+                  >
+                    <span>Quá hạn</span>
+                    <span className="tabular-nums">({overdueCount})</span>
+                  </button>
+
+                  {hasActiveFilter && (
+                    <button
+                      type="button"
+                      onClick={clearAllFilters}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-bold text-slate-500 hover:text-slate-800 hover:bg-slate-100 cursor-pointer"
+                    >
+                      <Filter size={11} />
+                      <span>Xóa lọc</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Chuyển đổi Bảng Trello / Danh sách */}
+                <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200/80 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => changeViewMode('board')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                      viewMode === 'board'
+                        ? 'bg-white text-[#0F2557] shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <LayoutGrid size={13} />
+                    <span>Bảng Trello</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => changeViewMode('list')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                      viewMode === 'list'
+                        ? 'bg-white text-[#0F2557] shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <List size={13} />
+                    <span>Danh sách</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Nội dung chính: Bảng Trello hoặc Danh sách gọn */}
+              {allSprintTasks.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 bg-white p-8 text-center space-y-2">
+                  <p className="text-xs font-semibold text-slate-600">
+                    Sprint này chưa có Task nào.
+                  </p>
+                  {canMutateSprint && selectedMilestones.length > 0 && (
+                    <div className="flex items-center justify-center gap-2 pt-1 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setAiSprint(selectedSprint)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#0F2557] hover:bg-blue-900 text-white text-xs font-bold cursor-pointer"
+                      >
+                        <Sparkles size={13} />
+                        <span>Dùng AI chia Task cả Sprint</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openManualTaskModal()}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                      >
+                        <Plus size={13} />
+                        <span>Thêm Task thủ công</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : filteredTasks.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 bg-white p-6 text-center space-y-2">
+                  <p className="text-xs font-semibold text-slate-600">
+                    Không có Task nào khớp với bộ lọc hiện tại.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={clearAllFilters}
+                    className="text-xs font-bold text-blue-700 hover:underline cursor-pointer"
+                  >
+                    Xóa toàn bộ bộ lọc
+                  </button>
+                </div>
+              ) : viewMode === 'board' ? (
+                <ProjectTrelloBoardView
+                  tasks={filteredTasks}
+                  canMutateSprint={canMutateSprint}
+                  isSprintEditable={isSprintEditable}
+                  canManageAgile={Boolean(board.canManageAgile)}
+                  checkCanReview={checkCanReviewTask}
+                  busyId={busyId}
+                  onOpenDetail={(task) => setDetailTaskId(task.id)}
+                  onApproveReview={openApproveModal}
+                  onRejectReview={openRejectModal}
+                  onEditTask={(task) => openEditTask(task._sprint || selectedSprint, task._milestone, task)}
+                  onDeleteTask={openDeleteTaskModal}
+                  onQuickAddTask={() => openManualTaskModal()}
+                  onInvalidDrop={(msg) => toast?.show('Thao tác không hợp lệ', msg, 'warning')}
+                />
+              ) : (
+                /* Chế độ Danh sách gọn nhóm theo Milestone */
+                <div className="space-y-3">
+                  {selectedMilestones
+                    .filter((ms) => selectedMilestoneId === 'ALL' || String(ms.id) === String(selectedMilestoneId))
+                    .map((ms) => {
+                      const msTasks = filteredTasks.filter((t) => String(t._milestoneId) === String(ms.id));
+                      if (msTasks.length === 0) return null;
+                      const color = milestoneColorMap[ms.id] || MILESTONE_PALETTE[0];
+                      return (
+                        <div key={ms.id} className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${color.dot}`} />
+                              <span className="text-xs font-extrabold text-slate-900 truncate">{ms.title}</span>
+                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${color.pill}`}>
+                                {ms.weightPercent}%
+                              </span>
+                            </div>
+                            <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                              {msTasks.length} Task · {ms.completionPercent}%
+                            </span>
                           </div>
-                        ) : (
-                          <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-xl overflow-hidden">
-                            {ms.tasks.map((t) => {
+                          <div className="divide-y divide-slate-100">
+                            {msTasks.map((t) => {
                               const tMeta = TASK_STATUS_META[t.status] || TASK_STATUS_META.TODO;
-                              const isMyTask = currentUserId != null && String(t.assigneeId) === String(currentUserId);
-                              const userRoleLower = String(user?.role || '').toLowerCase();
-                              const isTopTechGovernance =
-                                userRoleLower === 'admin' || userRoleLower === 'giam_doc_phong_ban';
-                              const canReviewThisTask = board.canManageAgile && (!isMyTask || isTopTechGovernance);
+                              const canReviewThis = checkCanReviewTask(t);
+                              const overdue = isOverdueTask(t);
                               return (
                                 <div
                                   key={t.id}
-                                  className="p-3 bg-white hover:bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+                                  role="button"
+                                  tabIndex={0}
+                                  onClick={() => setDetailTaskId(t.id)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      setDetailTaskId(t.id);
+                                    }
+                                  }}
+                                  className="px-4 py-2.5 hover:bg-slate-50/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs cursor-pointer"
                                 >
-                                  <div className="space-y-1 min-w-0 flex-1">
+                                  <div className="min-w-0 flex-1 space-y-0.5">
                                     <div className="flex items-center gap-1.5 flex-wrap">
                                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${tMeta.badge}`}>
                                         {tMeta.label}
                                       </span>
-                                      <span className={`text-[10px] px-1.5 py-0.5 rounded ${PRIORITY_BADGE[t.priority] || 'bg-slate-100 text-slate-600'}`}>
+                                      <span
+                                        className={`text-[10px] px-1.5 py-0.5 rounded ${
+                                          PRIORITY_BADGE[t.priority] || 'bg-slate-100 text-slate-600'
+                                        }`}
+                                      >
                                         {t.priority}
                                       </span>
                                       <span className="font-bold text-slate-900">{t.title}</span>
                                       {t.aiGenerated && (
-                                        <span
-                                          className="text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded font-semibold cursor-help"
-                                          title={
-                                            t.aiAssignmentReason
-                                              ? `Task do AI Copilot đề xuất — ${t.aiAssignmentReason}`
-                                              : 'Task được tạo từ đề xuất của AI Copilot'
-                                          }
-                                        >
+                                        <span className="text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded font-semibold">
                                           AI
                                         </span>
                                       )}
                                     </div>
-                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
+                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500 tabular-nums">
                                       <span className="inline-flex items-center gap-1">
                                         <UserCheck size={11} className="text-blue-600" />
-                                        <strong className="text-slate-700">
-                                          {t.assigneeName || 'Chưa phân công'}
-                                        </strong>
+                                        <strong className="text-slate-700">{t.assigneeName || 'Chưa phân công'}</strong>
                                       </span>
-                                      <span className="inline-flex items-center gap-1 tabular-nums">
+                                      <span className="inline-flex items-center gap-1">
                                         <Clock size={11} />
-                                        {t.estimatedHours}h · Hạn {formatDateVN(t.dueDate)}
+                                        {Number(t.loggedHours || 0) > 0
+                                          ? `${formatHours(t.loggedHours)} / ${formatHours(t.estimatedHours)}`
+                                          : `${formatHours(t.estimatedHours)} dự toán`}
                                       </span>
-                                      {Number(t.loggedHours || 0) > 0 && (
-                                        <span
-                                          title={`Đã ghi nhận ${t.worklogCount || 1} lần giờ công cho Task này`}
-                                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold tabular-nums ${
-                                            Number(t.estimatedHours || 0) > 0 && Number(t.loggedHours) > Number(t.estimatedHours)
-                                              ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                              : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                          }`}
-                                        >
-                                          Đã log {formatHours(t.loggedHours)} / {formatHours(t.estimatedHours)}
-                                        </span>
-                                      )}
+                                      <span className={`inline-flex items-center gap-1 ${overdue ? 'text-rose-600 font-bold' : ''}`}>
+                                        <Calendar size={11} />
+                                        Hạn {formatDateVN(t.dueDate)}
+                                      </span>
                                       {t.deliverableUrl && (
                                         <a
                                           href={t.deliverableUrl}
                                           target="_blank"
                                           rel="noreferrer"
-                                          className="inline-flex items-center gap-1 text-blue-700 font-semibold hover:underline"
+                                          onClick={(e) => e.stopPropagation()}
+                                          className="inline-flex items-center gap-0.5 text-blue-700 font-semibold hover:underline"
                                         >
-                                          <span>Link PR / Kết quả</span>
+                                          <span>Link PR</span>
                                           <ExternalLink size={10} />
                                         </a>
                                       )}
                                     </div>
-                                    {t.employeeNote && (
-                                      <p className="text-[11px] text-slate-600 italic">
-                                        Kỹ sư báo cáo: &ldquo;{t.employeeNote}&rdquo;
-                                      </p>
-                                    )}
-                                    {t.reviewNote && (
-                                      <p className="text-[11px] text-blue-900">
-                                        Nhận xét duyệt ({t.reviewedByName || 'Tech Lead'}): {t.reviewNote}
-                                      </p>
-                                    )}
                                   </div>
 
                                   <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                                    {/* Nút cho Kỹ sư được giao Task (chỉ mở khi Sprint chưa khóa nghiệm thu) */}
-                                    {isSprintEditable && isMyTask && t.status === 'TODO' && (
-                                      <button
-                                        type="button"
-                                        disabled={busyId === `st-task-${t.id}`}
-                                        onClick={() => handleQuickStatus(t, 'IN_PROGRESS')}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-bold cursor-pointer"
-                                      >
-                                        <Play size={11} />
-                                        <span>Bắt đầu</span>
-                                      </button>
-                                    )}
-                                    {isSprintEditable && isMyTask && t.status === 'IN_PROGRESS' && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setSubmitTaskModal(t);
-                                          setSubmitDeliverableUrl(t.deliverableUrl || '');
-                                          setSubmitDeliverableUrlError('');
-                                          setSubmitEmployeeNote(t.employeeNote || '');
-                                        }}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-bold cursor-pointer"
-                                      >
-                                        <Send size={11} />
-                                        <span>Gửi duyệt</span>
-                                      </button>
-                                    )}
-
-                                    {/* Nút Quality Gate cho Tech Lead / Quản lý: chỉ hiện sau khi kỹ sư đã gửi duyệt (IN_REVIEW) và tuân thủ nguyên tắc 4 mắt (không tự duyệt Task của chính mình) */}
-                                    {isSprintEditable && canReviewThisTask && t.status === 'IN_REVIEW' && (
+                                    {isSprintEditable && canReviewThis && t.status === 'IN_REVIEW' && (
                                       <>
                                         <button
                                           type="button"
-                                          onClick={() => {
-                                            setReviewModal({ task: t, approved: true });
-                                            setReviewNote('Đạt yêu cầu kỹ thuật.');
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            openApproveModal(t);
                                           }}
                                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
                                         >
@@ -1034,45 +1898,47 @@ export default function ProjectSprintsBoard({
                                         </button>
                                         <button
                                           type="button"
-                                          onClick={() => {
-                                            setReviewModal({ task: t, approved: false });
-                                            setReviewNote('');
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            openRejectModal(t);
                                           }}
                                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold cursor-pointer"
                                         >
-                                          <RotateCcw size={12} />
+                                          <RotateCcw size={11} />
                                           <span>Trả lại sửa</span>
                                         </button>
                                       </>
                                     )}
-                                    {isSprintEditable && board.canManageAgile && !canReviewThisTask && t.status === 'IN_REVIEW' && (
-                                      <span
-                                        title="Theo nguyên tắc 4 mắt (Quality Gate), người thực hiện không tự duyệt Task của chính mình. Trưởng phòng hoặc Giám đốc Công nghệ sẽ phê duyệt Task này."
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold cursor-help"
-                                      >
+                                    {isSprintEditable && board.canManageAgile && !canReviewThis && t.status === 'IN_REVIEW' && (
+                                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold">
                                         <Clock size={11} />
                                         <span>Chờ Trưởng phòng / GĐ duyệt</span>
                                       </span>
                                     )}
-
                                     {canMutateSprint && (
                                       <>
                                         <button
                                           type="button"
-                                          onClick={() => openEditTask(sp, ms, t)}
-                                          className="p-1.5 text-slate-400 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            openEditTask(selectedSprint, ms, t);
+                                          }}
                                           title="Sửa Task"
                                           aria-label={`Sửa Task ${t.title}`}
+                                          className="p-1.5 text-slate-400 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer"
                                         >
                                           <Pencil size={13} />
                                         </button>
                                         <button
                                           type="button"
                                           disabled={busyId === `del-task-${t.id}`}
-                                          onClick={() => setDeleteTarget({ type: 'TASK', sprint: sp, milestone: ms, task: t })}
-                                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            openDeleteTaskModal(t);
+                                          }}
                                           title="Xóa Task"
                                           aria-label={`Xóa Task ${t.title}`}
+                                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
                                         >
                                           <Trash2 size={13} />
                                         </button>
@@ -1083,16 +1949,37 @@ export default function ProjectSprintsBoard({
                               );
                             })}
                           </div>
-                        )}
-                      </div>
-                    ))
-                  )}
+                        </div>
+                      );
+                    })}
                 </div>
-              </div>
-            );
-          })}
+              )}
+            </div>
+          </div>
         </div>
       )}
+
+      {/* Popup Chi tiết Task kiểu Trello */}
+      <ProjectTaskDetailModal
+        task={detailTask}
+        isSprintEditable={isSprintEditable}
+        canManageAgile={Boolean(board.canManageAgile)}
+        canReviewThisTask={checkCanReviewTask(detailTask)}
+        isMyTask={Boolean(
+          detailTask && currentUserId != null && String(detailTask.assigneeId) === String(currentUserId)
+        )}
+        canOpenMyTasksTab={canOpenMyTasksTab}
+        busyId={busyId}
+        onClose={() => setDetailTaskId(null)}
+        onApproveReview={openApproveModal}
+        onRejectReview={openRejectModal}
+        onEditTask={(t) => openEditTask(t._sprint || selectedSprint, t._milestone, t)}
+        onDeleteTask={openDeleteTaskModal}
+        onGoToMyTasks={() => {
+          setDetailTaskId(null);
+          navigate('/employee/my-projects?tab=tasks');
+        }}
+      />
 
       {/* AI #2 Modal: Chia Milestone thành Task & Gợi ý phân công */}
       <AiTaskSuggestionModal
@@ -1128,17 +2015,43 @@ export default function ProjectSprintsBoard({
               <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900">Thêm Task mới</h3>
-                  <p className="text-[11px] text-slate-500">Milestone: {manualTaskMs.title}</p>
+                  <p className="text-[11px] text-slate-500">
+                    Sprint: {selectedSprint?.sprintCode} · {selectedSprint?.name}
+                  </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setManualTaskMs(null)}
                   className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer"
+                  aria-label="Đóng"
                 >
                   <X size={17} />
                 </button>
               </div>
               <form onSubmit={handleCreateManualTask} className="p-5 space-y-3 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Thuộc Milestone *</label>
+                  <select
+                    required
+                    value={manualTaskForm.milestoneId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      const foundMs = selectedMilestones.find((m) => String(m.id) === String(nextId));
+                      setManualTaskForm((p) => ({
+                        ...p,
+                        milestoneId: nextId,
+                        dueDate: p.dueDate || foundMs?.dueDate || '',
+                      }));
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                  >
+                    {selectedMilestones.map((ms) => (
+                      <option key={ms.id} value={ms.id}>
+                        {ms.title} ({ms.weightPercent}%)
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Tên Task *</label>
                   <input
@@ -1189,6 +2102,19 @@ export default function ProjectSprintsBoard({
                     </select>
                   </div>
                   <div>
+                    <label className="block font-bold text-slate-700 mb-1">Độ ưu tiên</label>
+                    <select
+                      value={manualTaskForm.priority}
+                      onChange={(e) => setManualTaskForm((p) => ({ ...p, priority: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                    >
+                      <option value="LOW">Thấp (LOW)</option>
+                      <option value="MEDIUM">Trung bình (MEDIUM)</option>
+                      <option value="HIGH">Cao (HIGH)</option>
+                      <option value="CRITICAL">Khẩn cấp (CRITICAL)</option>
+                    </select>
+                  </div>
+                  <div>
                     <label className="block font-bold text-slate-700 mb-1">Giờ ước tính</label>
                     <input
                       type="number"
@@ -1200,7 +2126,7 @@ export default function ProjectSprintsBoard({
                       className="w-full px-3 py-2 rounded-xl border border-slate-300"
                     />
                   </div>
-                  <div>
+                  <div className="col-span-2">
                     <label className="block font-bold text-slate-700 mb-1">Hạn hoàn thành</label>
                     <input
                       type="date"
@@ -1375,131 +2301,7 @@ export default function ProjectSprintsBoard({
           document.body
         )}
 
-      {/* Modal Kỹ sư Gửi duyệt Task (Quality Gate -> IN_REVIEW) */}
-      {submitTaskModal &&
-        createPortal(
-          <div
-            data-tech-modal="true"
-            className="fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-2xl shadow-2xl w-full max-w-md border border-slate-200 overflow-hidden"
-            >
-              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-                <h3 className="text-sm font-extrabold text-slate-900">Gửi duyệt hoàn thành Task</h3>
-                <button
-                  type="button"
-                  onClick={() => setSubmitTaskModal(null)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
-                >
-                  <X size={17} />
-                </button>
-              </div>
-              <form
-                noValidate
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const cleanUrl = submitDeliverableUrl.trim();
-                  if (cleanUrl && !isValidHttpUrl(cleanUrl)) {
-                    const msg =
-                      'Link Pull Request / Kết quả bàn giao phải là đường link hợp lệ bắt đầu bằng http:// hoặc https:// (VD: https://github.com/..., https://figma.com/...), hoặc để trống.';
-                    setSubmitDeliverableUrlError(msg);
-                    toast?.show('Đường link chưa hợp lệ', msg, 'error');
-                    return;
-                  }
-                  setSubmitDeliverableUrlError('');
-                  handleQuickStatus(submitTaskModal, 'IN_REVIEW', {
-                    deliverableUrl: cleanUrl,
-                    employeeNote: submitEmployeeNote,
-                  });
-                }}
-                className="p-5 space-y-3 text-xs"
-              >
-                <p className="text-slate-600">
-                  Task: <strong className="text-slate-900">{submitTaskModal.title}</strong>
-                </p>
-                <div className="space-y-1.5">
-                  <label className="block font-bold text-slate-700">Link Pull Request / Kết quả bàn giao</label>
-                  <input
-                    type="url"
-                    maxLength={500}
-                    value={submitDeliverableUrl}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      setSubmitDeliverableUrl(next);
-                      if (submitDeliverableUrlError && isValidHttpUrl(next)) {
-                        setSubmitDeliverableUrlError('');
-                      }
-                    }}
-                    onBlur={() => {
-                      const cleanUrl = submitDeliverableUrl.trim();
-                      if (cleanUrl && !isValidHttpUrl(cleanUrl)) {
-                        setSubmitDeliverableUrlError(
-                          'Link Pull Request / Kết quả bàn giao phải là đường link hợp lệ bắt đầu bằng http:// hoặc https:// (VD: https://github.com/..., https://figma.com/...), hoặc để trống.'
-                        );
-                      } else {
-                        setSubmitDeliverableUrlError('');
-                      }
-                    }}
-                    placeholder="https://github.com/company/repo/pull/..."
-                    aria-invalid={Boolean(submitDeliverableUrlError)}
-                    className={`w-full px-3 py-2 rounded-xl border outline-none transition ${
-                      submitDeliverableUrlError
-                        ? 'bg-rose-50/40 border-rose-400 text-rose-900 focus:bg-white focus:border-rose-500 focus:ring-2 focus:ring-rose-500/15'
-                        : 'border-slate-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15'
-                    }`}
-                  />
-                  {submitDeliverableUrlError && (
-                    <p role="alert" className="text-[11px] font-medium text-rose-600 flex items-start gap-1 leading-snug">
-                      <AlertCircle size={12} className="shrink-0 mt-0.5 text-rose-500" />
-                      <span>{submitDeliverableUrlError}</span>
-                    </p>
-                  )}
-                  {!submitDeliverableUrl.trim() && (
-                    <p className="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5 leading-relaxed">
-                      <AlertTriangle size={12} className="shrink-0 mt-0.5 text-amber-600" />
-                      <span>
-                        Cảnh báo: Bạn đang để trống đường link bàn giao (GitHub PR / Figma / Test Report / Staging). Bạn vẫn có thể gửi duyệt, nhưng nên đính kèm đường link hợp lệ (http(s)://...) để Tech Lead kiểm tra nhanh hơn.
-                      </span>
-                    </p>
-                  )}
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Báo cáo kết quả thực hiện</label>
-                  <textarea
-                    rows={3}
-                    value={submitEmployeeNote}
-                    onChange={(e) => setSubmitEmployeeNote(e.target.value)}
-                    placeholder="Mô tả nội dung đã hoàn tất, test case đã chạy..."
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                  />
-                </div>
-                <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setSubmitTaskModal(null)}
-                    className="px-4 py-2 rounded-xl border border-slate-300 font-bold text-slate-700 cursor-pointer"
-                  >
-                    Hủy
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={busyId === `st-task-${submitTaskModal.id}`}
-                    className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer"
-                  >
-                    Gửi Tech Lead duyệt
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>,
-          document.body
-        )}
-
-      {/* Modal Tech Lead Duyệt / Trả lại Task (Quality Gate) */}
+      {/* Modal Tech Lead / Quản lý Duyệt / Trả lại Task (Quality Gate) */}
       {reviewModal &&
         createPortal(
           <div
@@ -1520,6 +2322,7 @@ export default function ProjectSprintsBoard({
                   type="button"
                   onClick={() => setReviewModal(null)}
                   className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                  aria-label="Đóng"
                 >
                   <X size={17} />
                 </button>
@@ -1593,6 +2396,7 @@ export default function ProjectSprintsBoard({
                   type="button"
                   onClick={() => setHandoverModal(null)}
                   className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                  aria-label="Đóng"
                 >
                   <X size={17} />
                 </button>
@@ -1658,6 +2462,7 @@ export default function ProjectSprintsBoard({
                   type="button"
                   onClick={() => setIsNewSprintOpen(false)}
                   className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                  aria-label="Đóng"
                 >
                   <X size={17} />
                 </button>
@@ -1734,7 +2539,10 @@ export default function ProjectSprintsBoard({
                       onClick={() =>
                         setNewSprintForm((p) => ({
                           ...p,
-                          milestones: [...p.milestones, { title: '', description: '', dueDate: p.endDate, weightPercent: 0 }],
+                          milestones: [
+                            ...p.milestones,
+                            { title: '', description: '', dueDate: p.endDate, weightPercent: 0 },
+                          ],
                         }))
                       }
                       className="text-blue-700 font-bold hover:underline cursor-pointer"
@@ -1751,7 +2559,9 @@ export default function ProjectSprintsBoard({
                         onChange={(e) =>
                           setNewSprintForm((p) => ({
                             ...p,
-                            milestones: p.milestones.map((row, j) => (j === i ? { ...row, title: e.target.value } : row)),
+                            milestones: p.milestones.map((row, j) =>
+                              j === i ? { ...row, title: e.target.value } : row
+                            ),
                           }))
                         }
                       />
@@ -1762,7 +2572,9 @@ export default function ProjectSprintsBoard({
                         onChange={(e) =>
                           setNewSprintForm((p) => ({
                             ...p,
-                            milestones: p.milestones.map((row, j) => (j === i ? { ...row, dueDate: e.target.value } : row)),
+                            milestones: p.milestones.map((row, j) =>
+                              j === i ? { ...row, dueDate: e.target.value } : row
+                            ),
                           }))
                         }
                       />
@@ -1775,7 +2587,9 @@ export default function ProjectSprintsBoard({
                         onChange={(e) =>
                           setNewSprintForm((p) => ({
                             ...p,
-                            milestones: p.milestones.map((row, j) => (j === i ? { ...row, weightPercent: e.target.value } : row)),
+                            milestones: p.milestones.map((row, j) =>
+                              j === i ? { ...row, weightPercent: e.target.value } : row
+                            ),
                           }))
                         }
                       />
@@ -1788,6 +2602,7 @@ export default function ProjectSprintsBoard({
                           }))
                         }
                         className="col-span-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                        aria-label="Xóa dòng mốc"
                       >
                         <Trash2 size={14} />
                       </button>
@@ -1816,6 +2631,7 @@ export default function ProjectSprintsBoard({
           </div>,
           document.body
         )}
+
       {/* Modal Chỉnh sửa Sprint kèm cảnh báo tác động */}
       <EditSprintModal
         sprint={editingSprint}

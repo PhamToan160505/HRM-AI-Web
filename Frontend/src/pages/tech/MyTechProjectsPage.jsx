@@ -65,6 +65,7 @@ import {
   computeTimelineHealth,
   scrollElementIntoViewCleanly,
   matchWorklogFromFocusRequest,
+  sortProjectsByPriority,
 } from './techHelpers';
 import {
   isMatchingLiveNotificationNavToken,
@@ -574,14 +575,16 @@ export default function MyTechProjectsPage() {
 
   const filteredProjects = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
-    if (!kw) return projects;
-    return projects.filter((p) => {
-      const matchName = p.projectName?.toLowerCase().includes(kw);
-      const matchCode = p.projectCode?.toLowerCase().includes(kw);
-      const matchLead = p.techLeadName?.toLowerCase().includes(kw);
-      const matchTech = (p.techStack || []).some((t) => t.toLowerCase().includes(kw));
-      return matchName || matchCode || matchLead || matchTech;
-    });
+    const list = !kw
+      ? projects
+      : projects.filter((p) => {
+          const matchName = p.projectName?.toLowerCase().includes(kw);
+          const matchCode = p.projectCode?.toLowerCase().includes(kw);
+          const matchLead = p.techLeadName?.toLowerCase().includes(kw);
+          const matchTech = (p.techStack || []).some((t) => t.toLowerCase().includes(kw));
+          return matchName || matchCode || matchLead || matchTech;
+        });
+    return sortProjectsByPriority(list);
   }, [projects, keyword]);
 
   const filteredWorklogs = useMemo(() => {

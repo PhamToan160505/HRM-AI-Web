@@ -5,6 +5,7 @@ import com.hrm.exception.ApiResponse;
 import com.hrm.security.CustomUserDetails;
 import com.hrm.tech.dto.*;
 import com.hrm.tech.entity.ProjectStatus;
+import com.hrm.tech.entity.ProjectType;
 import com.hrm.tech.service.TechProjectService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +34,18 @@ public class TechProjectController {
         return ResponseEntity.ok(ApiResponse.ok(projects));
     }
 
+    @GetMapping("/paginated")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
+    public ResponseEntity<ApiResponse<TechPageResponse<TechProjectResponse>>> getProjectsPaginated(
+            @RequestParam(required = false) ProjectStatus status,
+            @RequestParam(required = false) ProjectType projectType,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "4") int size) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                techProjectService.getProjectsPaginated(status, projectType, keyword, page, size)));
+    }
+
     @GetMapping("/my-projects")
     @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechMember(principal)")
     public ResponseEntity<ApiResponse<List<TechProjectResponse>>> getMyProjects(
@@ -50,6 +63,21 @@ public class TechProjectController {
                 : userDetails.getDepartmentId();
         List<TechBenchUserResponse> bench = techProjectService.getBenchEngineers(deptId);
         return ResponseEntity.ok(ApiResponse.ok(bench));
+    }
+
+    @GetMapping("/bench/paginated")
+    @PreAuthorize("hasAnyRole('CEO', 'ADMIN') or @techAccess.isTechManager(principal)")
+    public ResponseEntity<ApiResponse<TechPageResponse<TechBenchUserResponse>>> getBenchEngineersPaginated(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @RequestParam(required = false) String capacityFilter,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "5") int size) {
+        Long deptId = (userDetails.getRole() == Role.CEO || userDetails.getRole() == Role.ADMIN)
+                ? null
+                : userDetails.getDepartmentId();
+        return ResponseEntity.ok(ApiResponse.ok(
+                techProjectService.getBenchEngineersPaginated(deptId, capacityFilter, keyword, page, size)));
     }
 
     @GetMapping("/{id}")

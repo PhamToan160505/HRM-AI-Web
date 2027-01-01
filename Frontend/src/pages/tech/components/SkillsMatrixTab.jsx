@@ -32,6 +32,7 @@ import { useToast } from '../../../components/common/Toast';
 import { useAuth } from '../../../context/AuthContext';
 import TechRadarChart from './TechRadarChart';
 import TechMentorshipPanel from './TechMentorshipPanel';
+import TechPaginationFooter from './TechPaginationFooter';
 import {
   PROFICIENCY_CONFIG,
   RADAR_DIMENSIONS,
@@ -125,13 +126,58 @@ export default function SkillsMatrixTab({
 
   // Matrix Directory Filter State
   const [matrixKeyword, setMatrixKeyword] = useState('');
+  const [debouncedMatrixKeyword, setDebouncedMatrixKeyword] = useState('');
   const [verificationFilter, setVerificationFilter] = useState('all'); // 'all' | 'pending' | 'verified'
   const [benchOnlyView, setBenchOnlyView] = useState(false);
+  const [matrixPage, setMatrixPage] = useState(0);
+  const [matrixPageSize, setMatrixPageSize] = useState(5);
+  const [matrixPageData, setMatrixPageData] = useState(null);
+  const [matrixPageLoading, setMatrixPageLoading] = useState(false);
   const [highlightState, setHighlightState] = useState(null);
   const highlightedUserId = highlightState?.id || null;
   const directoryRef = useRef(null);
   const lastAppliedFocusRef = useRef(0);
   const lastScrolledFocusRef = useRef(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedMatrixKeyword(matrixKeyword.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [matrixKeyword]);
+
+  useEffect(() => {
+    setMatrixPage(0);
+  }, [verificationFilter, benchOnlyView, debouncedMatrixKeyword, matrixPageSize]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setMatrixPageLoading(true);
+    api
+      .get('/api/tech/skills/matrix/paginated', {
+        params: {
+          verificationFilter,
+          benchOnly: benchOnlyView,
+          keyword: debouncedMatrixKeyword || undefined,
+          page: matrixPage,
+          size: matrixPageSize,
+        },
+      })
+      .then((res) => {
+        if (!cancelled && res.data?.data) {
+          setMatrixPageData(res.data.data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setMatrixPageLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [verificationFilter, benchOnlyView, debouncedMatrixKeyword, matrixPage, matrixPageSize, matrixData]);
+
+  const pageMatrix = matrixPageData?.content || [];
 
   // Phân hệ 4: Mentorship & Phân hệ 2: Báo cáo Export Hub
   const [skillsSubTab, setSkillsSubTab] = useState('matrix'); // 'matrix' | 'mentorship'
@@ -848,13 +894,13 @@ export default function SkillsMatrixTab({
         </div>
 
         {/* Directory List */}
-        {filteredMatrix.length === 0 ? (
+        {!matrixPageLoading && pageMatrix.length === 0 ? (
           <div className="p-12 text-center text-xs text-slate-400">
             Không tìm thấy kỹ sư nào khớp với tiêu chí lọc.
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
-            {filteredMatrix.map((profile) => {
+          <div className={`divide-y divide-slate-100 transition-opacity ${matrixPageLoading ? 'opacity-60' : 'opacity-100'}`}>
+            {pageMatrix.map((profile) => {
               const rawSkills = profile.skills || [];
               const filteredSkills =
                 verificationFilter === 'verified'
@@ -986,6 +1032,19 @@ export default function SkillsMatrixTab({
             })}
           </div>
         )}
+
+        <TechPaginationFooter
+          pageData={matrixPageData}
+          loading={matrixPageLoading}
+          itemLabel="kỹ sư"
+          pageSizeOptions={[5, 10, 20]}
+          selectId="tech-skills-matrix-page-size"
+          onPageChange={setMatrixPage}
+          onPageSizeChange={(nextSize) => {
+            setMatrixPage(0);
+            setMatrixPageSize(nextSize);
+          }}
+        />
       </div>
 
       {/* Module F4: Đề xuất Hoàn ứng Lệ phí Chứng chỉ chờ Phòng Công nghệ xác thực chuyên môn */}
